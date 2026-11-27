@@ -1,6 +1,7 @@
 # QType
 
 QType is a small Mac app for quick, local Markdown notes. It uses SwiftUI, AppKit, Carbon, and other Apple frameworks. It has no accounts or network features.
+The Dock icon shows blank pinned notes. The source image is in `Resources/QTypeIcon.png`, and the build script makes the Mac icon file.
 
 ## Requirements
 

@@ -7,6 +7,14 @@ trap 'rm -rf "$qtype_build_dir"' EXIT
 app_dir="$qtype_build_dir/QType.app"
 binary_dir="$app_dir/Contents/MacOS"
 mkdir -p "$binary_dir"
+iconset_dir="$qtype_build_dir/QTypeIcon.iconset"
+mkdir -p "$iconset_dir" "$app_dir/Contents/Resources"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$project_dir/Resources/QTypeIcon.png" --out "$iconset_dir/icon_${size}x${size}.png" >/dev/null
+  double_size=$((size * 2))
+  sips -z "$double_size" "$double_size" "$project_dir/Resources/QTypeIcon.png" --out "$iconset_dir/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns -o "$app_dir/Contents/Resources/QTypeIcon.icns" "$iconset_dir"
 
 swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -Onone \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement \
@@ -21,9 +29,10 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.qtype.mac</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>QType</string>
+  <key>CFBundleIconFile</key><string>QTypeIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
