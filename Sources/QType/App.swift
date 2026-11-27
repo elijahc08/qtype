@@ -59,14 +59,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applyDockPolicy() {
         let hasPinnedNote = noteWindows.values.contains { $0.1.isPinned }
-        NSApp.setActivationPolicy(model.showDockIcon && !hasPinnedNote ? .regular : .accessory)
+        let policy: NSApplication.ActivationPolicy = model.showDockIcon && !hasPinnedNote ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     private func watchOutsideClicks() {
         guard outsideClickMonitor == nil else { return }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.focusedPinnedNoteID = nil }
+            Task { @MainActor [weak self] in self?.clearPinnedFocus() }
         }
+    }
+
+    private func clearPinnedFocus() {
+        if let noteID = focusedPinnedNoteID { noteWindows[noteID]?.1.isActive = false }
+        focusedPinnedNoteID = nil
     }
 
     private func stopWatchingOutsideClicksIfNeeded() {
@@ -77,7 +83,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func restorePinnedFocusAfterWindowChange() {
         guard let noteID = focusedPinnedNoteID else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self, self.focusedPinnedNoteID == noteID,
                   let (window, note) = self.noteWindows[noteID], note.isPinned,
                   !window.isKeyWindow || !NSApp.isActive else { return }
@@ -219,6 +225,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func open(_ note: NoteModel) {
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
+        window.animationBehavior = .none
         window.hidesOnDeactivate = false
         window.minSize = NSSize(width: 390, height: 280)
         window.contentView = NSHostingView(rootView: NoteView(note: note, model: model, onDelete: { [weak self, weak note] in
@@ -243,7 +250,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func togglePin(_ note: NoteModel) {
         guard let window = noteWindows[note.id]?.0 else { return }
         if note.isPinned {
-            window.orderOut(nil)
             (window as? NSPanel)?.isFloatingPanel = false
             window.level = .normal
             window.titleVisibility = .visible
@@ -252,7 +258,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window.maxSize = metrics.maxSize
                 window.minSize = NSSize(width: 390, height: 280)
                 let frame = window.frame
-                window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true, animate: true)
+                window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true)
             }
             note.isPinned = false
             if focusedPinnedNoteID == note.id { focusedPinnedNoteID = nil }
@@ -262,7 +268,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
-            window.orderOut(nil)
             applyDockPolicy()
             (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
@@ -277,9 +282,11 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func focusNoteAfterPinChange(_ window: NSWindow, note: NoteModel) {
-        focusNote(window, note: note)
+        if !window.isKeyWindow || !NSApp.isActive { focusNote(window, note: note) }
+        else if !note.isPreview, let editor = note.editor { window.makeFirstResponder(editor) }
         DispatchQueue.main.async { [weak self, weak window, weak note] in
-            guard let self, let window, let note, self.noteWindows[note.id]?.0 === window else { return }
+            guard let self, let window, let note, self.noteWindows[note.id]?.0 === window,
+                  !window.isKeyWindow || !NSApp.isActive else { return }
             self.focusNote(window, note: note)
         }
     }
@@ -300,7 +307,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let height = min(max(size.height, window.minSize.height), maximum.height)
         if window.frame.size != NSSize(width: width, height: height) {
             let frame = window.frame
-            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: width, height: height), display: true, animate: true)
+            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: width, height: height), display: true)
         }
     }
 
@@ -308,12 +315,18 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateActiveNote(notification, active: true)
         guard let window = notification.object as? NSWindow else { return }
         if let note = noteWindows.values.first(where: { $0.0 === window })?.1, note.isPinned {
+            if focusedPinnedNoteID != note.id { clearPinnedFocus() }
             focusedPinnedNoteID = note.id
         } else {
-            focusedPinnedNoteID = nil
+            clearPinnedFocus()
         }
     }
-    func windowDidResignKey(_ notification: Notification) { updateActiveNote(notification, active: false) }
+    func windowDidResignKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        if let note = noteWindows.values.first(where: { $0.0 === window })?.1,
+           note.isPinned, focusedPinnedNoteID == note.id { return }
+        updateActiveNote(notification, active: false)
+    }
     func windowDidChangeScreen(_ notification: Notification) { updatePinnedLimit(notification) }
     func windowDidMove(_ notification: Notification) { updatePinnedLimit(notification) }
 
