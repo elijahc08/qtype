@@ -20,6 +20,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
     private var normalWindowMetrics: [UUID: WindowMetrics] = [:]
+    private var focusedPinnedNoteID: UUID?
+    private var outsideClickMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var appObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.updateDockPolicy = { [weak self] in self?.applyDockPolicy() }
@@ -30,6 +34,13 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shortcutManager?.registerAll()
         installMainMenu()
         installStatusItem()
+        let workspaceNotifications = NSWorkspace.shared.notificationCenter
+        spaceObserver = workspaceNotifications.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.restorePinnedFocusAfterWindowChange() }
+        }
+        appObserver = workspaceNotifications.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.restorePinnedFocusAfterWindowChange() }
+        }
         if model.rootURL == nil { openSettings() }
     }
 
@@ -38,6 +49,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        if let appObserver { NSWorkspace.shared.notificationCenter.removeObserver(appObserver) }
         for (_, (_, note)) in noteWindows { note.save() }
         model.cancelRecording()
         shortcutManager?.releaseAll()
@@ -46,6 +60,29 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func applyDockPolicy() {
         let hasPinnedNote = noteWindows.values.contains { $0.1.isPinned }
         NSApp.setActivationPolicy(model.showDockIcon && !hasPinnedNote ? .regular : .accessory)
+    }
+
+    private func watchOutsideClicks() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.focusedPinnedNoteID = nil }
+        }
+    }
+
+    private func stopWatchingOutsideClicksIfNeeded() {
+        guard !noteWindows.values.contains(where: { $0.1.isPinned }), let outsideClickMonitor else { return }
+        NSEvent.removeMonitor(outsideClickMonitor)
+        self.outsideClickMonitor = nil
+    }
+
+    private func restorePinnedFocusAfterWindowChange() {
+        guard let noteID = focusedPinnedNoteID else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, self.focusedPinnedNoteID == noteID,
+                  let (window, note) = self.noteWindows[noteID], note.isPinned,
+                  !window.isKeyWindow || !NSApp.isActive else { return }
+            self.focusNote(window, note: note)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -210,7 +247,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (window as? NSPanel)?.isFloatingPanel = false
             window.level = .normal
             window.titleVisibility = .visible
-            window.collectionBehavior.subtract([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
+            window.collectionBehavior.subtract([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling, .stationary])
             if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
                 window.maxSize = metrics.maxSize
                 window.minSize = NSSize(width: 390, height: 280)
@@ -218,8 +255,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true, animate: true)
             }
             note.isPinned = false
+            if focusedPinnedNoteID == note.id { focusedPinnedNoteID = nil }
+            stopWatchingOutsideClicksIfNeeded()
             applyDockPolicy()
-            focusNote(window, note: note)
+            focusNoteAfterPinChange(window, note: note)
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
@@ -228,10 +267,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
             window.titleVisibility = .hidden
-            window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
+            window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling, .stationary])
             window.hidesOnDeactivate = false
             constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
-            focusNote(window, note: note)
+            focusedPinnedNoteID = note.id
+            watchOutsideClicks()
+            focusNoteAfterPinChange(window, note: note)
+        }
+    }
+
+    private func focusNoteAfterPinChange(_ window: NSWindow, note: NoteModel) {
+        focusNote(window, note: note)
+        DispatchQueue.main.async { [weak self, weak window, weak note] in
+            guard let self, let window, let note, self.noteWindows[note.id]?.0 === window else { return }
+            self.focusNote(window, note: note)
         }
     }
 
@@ -255,7 +304,15 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { updateActiveNote(notification, active: true) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateActiveNote(notification, active: true)
+        guard let window = notification.object as? NSWindow else { return }
+        if let note = noteWindows.values.first(where: { $0.0 === window })?.1, note.isPinned {
+            focusedPinnedNoteID = note.id
+        } else {
+            focusedPinnedNoteID = nil
+        }
+    }
     func windowDidResignKey(_ notification: Notification) { updateActiveNote(notification, active: false) }
     func windowDidChangeScreen(_ notification: Notification) { updatePinnedLimit(notification) }
     func windowDidMove(_ notification: Notification) { updatePinnedLimit(notification) }
@@ -293,6 +350,8 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             entry.value.1.save()
             noteWindows.removeValue(forKey: entry.key)
             normalWindowMetrics.removeValue(forKey: entry.key)
+            if focusedPinnedNoteID == entry.key { focusedPinnedNoteID = nil }
+            stopWatchingOutsideClicksIfNeeded()
             applyDockPolicy()
         }
     }
