@@ -201,7 +201,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if note.isPinned {
             window.level = .normal
             window.titleVisibility = .visible
-            window.collectionBehavior.subtract([.canJoinAllSpaces, .fullScreenAuxiliary])
+            window.collectionBehavior.subtract([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling])
             if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
                 window.maxSize = metrics.maxSize
                 window.minSize = NSSize(width: 390, height: 280)
@@ -214,7 +214,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             note.isPinned = true
             window.level = .floating
             window.titleVisibility = .hidden
-            window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+            window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling])
             constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
         }
     }
