@@ -218,7 +218,7 @@ private struct EditorTextView: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = true
         scroll.backgroundColor = .textBackgroundColor
-        let editor = NSTextView(frame: .zero)
+        let editor = MarkdownTextView(frame: .zero)
         editor.isRichText = false
         editor.allowsUndo = true
         editor.usesFindPanel = true
@@ -253,5 +253,77 @@ private struct EditorTextView: NSViewRepresentable {
             guard let editor = notification.object as? NSTextView else { return }
             note.changed(editor.string)
         }
+    }
+}
+
+final class MarkdownTextView: NSTextView {
+    private struct ListLine {
+        let indent: String
+        let marker: String
+        let content: String
+
+        var nextMarker: String {
+            guard let number = Int(marker.dropLast()), let last = marker.last else { return marker }
+            return "\(number + 1)\(last)"
+        }
+    }
+
+    private static let listPattern = try! NSRegularExpression(pattern: "^([ \\t]*)([-*+]|[0-9]+[.)]) (.*)$")
+
+    private func currentLine() -> (NSRange, String) {
+        let source = string as NSString
+        let caret = min(selectedRange().location, source.length)
+        let range = source.lineRange(for: NSRange(location: caret, length: 0))
+        return (range, source.substring(with: range).trimmingCharacters(in: .newlines))
+    }
+
+    private func listLine(_ text: String) -> ListLine? {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = Self.listPattern.firstMatch(in: text, range: range),
+              let indentRange = Range(match.range(at: 1), in: text),
+              let markerRange = Range(match.range(at: 2), in: text),
+              let contentRange = Range(match.range(at: 3), in: text) else { return nil }
+        return ListLine(indent: String(text[indentRange]), marker: String(text[markerRange]), content: String(text[contentRange]))
+    }
+
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        if let input = insertString as? String, input == " ", selectedRange().length == 0 {
+            let (lineRange, line) = currentLine()
+            let caret = selectedRange().location
+            let before = (string as NSString).substring(with: NSRange(location: lineRange.location, length: caret - lineRange.location))
+            if before.dropLast().allSatisfy({ $0 == " " || $0 == "\t" }), before.last == ".", line.hasPrefix(before) {
+                super.insertText("* ", replacementRange: NSRange(location: caret - 1, length: 1))
+                return
+            }
+        }
+        super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let (range, line) = currentLine()
+        guard selectedRange().length == 0, let item = listLine(line) else { super.insertNewline(sender); return }
+        if item.content.isEmpty {
+            super.insertText("", replacementRange: NSRange(location: range.location, length: (item.indent + item.marker + " ").utf16.count))
+        } else {
+            super.insertText("\n\(item.indent)\(item.nextMarker) ", replacementRange: selectedRange())
+        }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        let (range, line) = currentLine()
+        guard let item = listLine(line) else { super.insertTab(sender); return }
+        let spaces = String(repeating: " ", count: item.marker.utf16.count + 1)
+        let selection = selectedRange()
+        super.insertText(spaces, replacementRange: NSRange(location: range.location, length: 0))
+        setSelectedRange(NSRange(location: selection.location + spaces.utf16.count, length: selection.length))
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        let (range, line) = currentLine()
+        guard let item = listLine(line), !item.indent.isEmpty else { super.insertBacktab(sender); return }
+        let count = min(item.indent.utf16.count, item.marker.utf16.count + 1)
+        let selection = selectedRange()
+        super.insertText("", replacementRange: NSRange(location: range.location, length: count))
+        setSelectedRange(NSRange(location: max(range.location, selection.location - count), length: selection.length))
     }
 }

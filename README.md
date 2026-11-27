@@ -36,7 +36,9 @@ The app checks the folder list every three seconds. Select **Refresh** if you wa
 - The name field and folder menu move or rename a saved note. QType will not replace a note with the same name.
 - QType saves text automatically. The bottom edge shows the save state.
 - Use **Preview** to read CommonMark. Use **Edit** to return to the unchanged Markdown source.
-- Use the **Format** menu for bold, italic, a heading, and a list.
+- Type `- ` for dashes, `. ` for dots, or `1. ` for numbers. QType stores dots as valid Markdown `* ` markers.
+- Press Return to continue a list. Press Return on an empty item to end it. Use Tab and Shift-Tab for sublists.
+- Use the **Format** menu for bold, italic, headings, and all three list styles.
 - Use the standard **Edit** menu for selection, clipboard, undo, redo, find, and replace.
 - Each shortcut press opens a separate note window. The menu bar icon opens settings and quits the app.
 

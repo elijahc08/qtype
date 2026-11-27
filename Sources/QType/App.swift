@@ -100,7 +100,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         formatMenu.addItem(makeItem("Bold", action: #selector(bold), key: "b"))
         formatMenu.addItem(makeItem("Italic", action: #selector(italic), key: "i"))
         formatMenu.addItem(makeItem("Heading", action: #selector(heading), key: ""))
-        formatMenu.addItem(makeItem("List", action: #selector(list), key: ""))
+        formatMenu.addItem(makeItem("Dashed List", action: #selector(dashedList), key: ""))
+        formatMenu.addItem(makeItem("Dotted List", action: #selector(dottedList), key: ""))
+        formatMenu.addItem(makeItem("Numbered List", action: #selector(numberedList), key: ""))
         formatItem.submenu = formatMenu
         menu.addItem(formatItem)
 
@@ -141,7 +143,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func bold(_ sender: Any?) { currentNote?.wrapSelection(prefix: "**", suffix: "**") }
     @objc private func italic(_ sender: Any?) { currentNote?.wrapSelection(prefix: "*", suffix: "*") }
     @objc private func heading(_ sender: Any?) { currentNote?.insertPrefix("# ") }
-    @objc private func list(_ sender: Any?) { currentNote?.insertPrefix("- ") }
+    @objc private func dashedList(_ sender: Any?) { currentNote?.insertPrefix("- ") }
+    @objc private func dottedList(_ sender: Any?) { currentNote?.insertPrefix("* ") }
+    @objc private func numberedList(_ sender: Any?) { currentNote?.insertPrefix("1. ") }
     @objc private func togglePreview(_ sender: Any?) { currentNote?.isPreview.toggle() }
 
     private func openSettings() {
