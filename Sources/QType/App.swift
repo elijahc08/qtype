@@ -13,11 +13,13 @@ struct QTypeMain {
 
 @MainActor
 final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private struct WindowMetrics { let size: NSSize; let maxSize: NSSize }
     private let model = AppModel()
     private var shortcutManager: ShortcutManager?
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
+    private var normalWindowMetrics: [UUID: WindowMetrics] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(model.showDockIcon ? .regular : .accessory)
@@ -178,16 +180,74 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView = NSHostingView(rootView: NoteView(note: note, model: model, onDelete: { [weak self, weak note] in
             guard let note else { return }
             self?.confirmDelete(note)
+        }, onTogglePin: { [weak self, weak note] in
+            guard let note else { return }
+            self?.togglePin(note)
         }))
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self
         noteWindows[note.id] = (window, note)
         window.makeKeyAndOrderFront(nil)
+        note.isActive = window.isKeyWindow
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { [weak window, weak note] in
             if let editor = note?.editor { window?.makeFirstResponder(editor) }
         }
+    }
+
+    private func togglePin(_ note: NoteModel) {
+        guard let window = noteWindows[note.id]?.0 else { return }
+        if note.isPinned {
+            window.level = .normal
+            window.titleVisibility = .visible
+            window.collectionBehavior.subtract([.canJoinAllSpaces, .fullScreenAuxiliary])
+            if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
+                window.maxSize = metrics.maxSize
+                window.minSize = NSSize(width: 390, height: 280)
+                let frame = window.frame
+                window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true, animate: true)
+            }
+            note.isPinned = false
+        } else {
+            normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
+            note.isPinned = true
+            window.level = .floating
+            window.titleVisibility = .hidden
+            window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+            constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
+        }
+    }
+
+    private func constrainPinnedWindow(_ window: NSWindow, preferredSize: NSSize? = nil) {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        let maximum = NSSize(width: floor(screen.visibleFrame.width / 2), height: floor(screen.visibleFrame.height / 2))
+        window.minSize = NSSize(width: min(300, maximum.width), height: min(220, maximum.height))
+        window.maxSize = maximum
+        let size = preferredSize ?? window.frame.size
+        let width = min(max(size.width, window.minSize.width), maximum.width)
+        let height = min(max(size.height, window.minSize.height), maximum.height)
+        if window.frame.size != NSSize(width: width, height: height) {
+            let frame = window.frame
+            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: width, height: height), display: true, animate: true)
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { updateActiveNote(notification, active: true) }
+    func windowDidResignKey(_ notification: Notification) { updateActiveNote(notification, active: false) }
+    func windowDidChangeScreen(_ notification: Notification) { updatePinnedLimit(notification) }
+    func windowDidMove(_ notification: Notification) { updatePinnedLimit(notification) }
+
+    private func updateActiveNote(_ notification: Notification, active: Bool) {
+        guard let window = notification.object as? NSWindow else { return }
+        noteWindows.values.first(where: { $0.0 === window })?.1.isActive = active
+    }
+
+    private func updatePinnedLimit(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let note = noteWindows.values.first(where: { $0.0 === window })?.1,
+              note.isPinned else { return }
+        constrainPinnedWindow(window)
     }
 
     private func confirmDelete(_ note: NoteModel) {
@@ -210,6 +270,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let entry = noteWindows.first(where: { $0.value.0 === window }) {
             entry.value.1.save()
             noteWindows.removeValue(forKey: entry.key)
+            normalWindowMetrics.removeValue(forKey: entry.key)
         }
     }
 }

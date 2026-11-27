@@ -130,6 +130,7 @@ struct NoteView: View {
     @ObservedObject var note: NoteModel
     @ObservedObject var model: AppModel
     let onDelete: () -> Void
+    let onTogglePin: () -> Void
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -142,26 +143,37 @@ struct NoteView: View {
                     .onSubmit { commitName() }
                     .onChange(of: nameFocused) { focused in if !focused { commitName() } }
                     .accessibilityLabel("Note file name")
-                Text(".md")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                Picker("Folder", selection: Binding(get: { note.folder }, set: { folder in
-                    note.moveOrRename(to: note.title, folder: folder)
-                })) {
-                    ForEach(model.folders, id: \.self) { folder in Text(folder).tag(folder) }
+                if !note.isPinned {
+                    Text(".md")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                    Picker("Folder", selection: Binding(get: { note.folder }, set: { folder in
+                        note.moveOrRename(to: note.title, folder: folder)
+                    })) {
+                        ForEach(model.folders, id: \.self) { folder in Text(folder).tag(folder) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 155)
+                    .accessibilityLabel("Destination folder")
                 }
-                .labelsHidden()
-                .frame(width: 155)
-                .accessibilityLabel("Destination folder")
-                Button(note.isPreview ? "Edit" : "Preview") { note.isPreview.toggle() }
+                Button(action: { note.isPreview.toggle() }) {
+                    if note.isPinned { Image(systemName: note.isPreview ? "square.and.pencil" : "text.book.closed") }
+                    else { Text(note.isPreview ? "Edit" : "Preview") }
+                }
                     .accessibilityLabel(note.isPreview ? "Edit Markdown source" : "Preview Markdown")
+                Button(action: onTogglePin) { Image(systemName: note.isPinned ? "pin.fill" : "pin") }
+                    .buttonStyle(.borderless)
+                    .foregroundColor(note.isPinned ? (note.isActive ? .accentColor : .secondary) : .secondary)
+                    .help(note.isPinned ? "Unpin floating note" : "Pin as floating note")
+                    .accessibilityLabel(note.isPinned ? "Unpin floating note" : "Pin as floating note")
                 Button(action: onDelete) { Image(systemName: "trash") }
                     .buttonStyle(.borderless)
                     .help("Move note to Trash")
                     .accessibilityLabel("Delete note")
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 12)
+            .padding(.vertical, note.isPinned ? 8 : 12)
+            .background(note.isPinned ? Color(nsColor: .controlBackgroundColor) : Color(nsColor: .windowBackgroundColor))
 
             Divider()
 

@@ -275,6 +275,8 @@ final class NoteModel: ObservableObject, Identifiable {
     @Published var error: String?
     @Published var availableFolders: [String]
     @Published var isPreview = false
+    @Published var isPinned = false
+    @Published var isActive = false
     let rootURL: URL
     private(set) var fileURL: URL
     weak var editor: NSTextView?
