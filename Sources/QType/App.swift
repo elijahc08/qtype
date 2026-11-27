@@ -20,7 +20,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
     private var normalWindowMetrics: [UUID: WindowMetrics] = [:]
-    private var spaceObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.updateDockPolicy = { [weak self] in self?.applyDockPolicy() }
@@ -31,9 +30,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shortcutManager?.registerAll()
         installMainMenu()
         installStatusItem()
-        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showPinnedWindows() }
-        }
         if model.rootURL == nil { openSettings() }
     }
 
@@ -42,7 +38,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         for (_, (_, note)) in noteWindows { note.save() }
         model.cancelRecording()
         shortcutManager?.releaseAll()
@@ -51,13 +46,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func applyDockPolicy() {
         let hasPinnedNote = noteWindows.values.contains { $0.1.isPinned }
         NSApp.setActivationPolicy(model.showDockIcon && !hasPinnedNote ? .regular : .accessory)
-    }
-
-    private func showPinnedWindows() {
-        for (window, note) in noteWindows.values where note.isPinned {
-            window.orderOut(nil)
-            window.orderFrontRegardless()
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -231,7 +219,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             note.isPinned = false
             applyDockPolicy()
-            window.orderFrontRegardless()
+            focusNote(window, note: note)
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
@@ -242,9 +230,15 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
             window.hidesOnDeactivate = false
-            window.orderFrontRegardless()
             constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
+            focusNote(window, note: note)
         }
+    }
+
+    private func focusNote(_ window: NSWindow, note: NoteModel) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        if !note.isPreview, let editor = note.editor { window.makeFirstResponder(editor) }
     }
 
     private func constrainPinnedWindow(_ window: NSWindow, preferredSize: NSSize? = nil) {
