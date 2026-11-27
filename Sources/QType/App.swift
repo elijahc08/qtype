@@ -36,7 +36,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installStatusItem()
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         spaceObserver = workspaceNotifications.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.restorePinnedFocusAfterWindowChange() }
+            Task { @MainActor [weak self] in self?.reattachPinnedWindows() }
         }
         appObserver = workspaceNotifications.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.restorePinnedFocusAfterWindowChange() }
@@ -85,9 +85,15 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.focusedPinnedNoteID == noteID,
                   let (window, note) = self.noteWindows[noteID], note.isPinned else { return }
-            if !window.isOnActiveSpace { window.orderFrontRegardless() }
             if !window.isKeyWindow || !NSApp.isActive { self.focusNote(window, note: note) }
         }
+    }
+
+    private func reattachPinnedWindows() {
+        for (window, note) in noteWindows.values where note.isPinned {
+            window.orderFrontRegardless()
+        }
+        restorePinnedFocusAfterWindowChange()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -225,10 +231,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
         window.animationBehavior = .none
-        window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling, .stationary]
+        window.collectionBehavior = [.managed]
         window.isFloatingPanel = false
         window.level = .normal
-        window.hidesOnDeactivate = true
+        window.hidesOnDeactivate = false
         window.minSize = NSSize(width: 390, height: 280)
         window.contentView = NSHostingView(rootView: NoteView(note: note, model: model, onDelete: { [weak self, weak note] in
             guard let note else { return }
@@ -255,7 +261,8 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if note.isPinned {
             (window as? NSPanel)?.isFloatingPanel = false
             window.level = .normal
-            window.hidesOnDeactivate = true
+            window.hidesOnDeactivate = false
+            window.collectionBehavior = [.managed]
             window.titleVisibility = .visible
             if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
                 window.maxSize = metrics.maxSize
@@ -273,8 +280,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
             window.hidesOnDeactivate = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             window.titleVisibility = .hidden
             constrainPinnedWindow(window)
+            window.orderFrontRegardless()
             focusedPinnedNoteID = note.id
             watchOutsideClicks()
             focusNoteAfterPinChange(window, note: note)

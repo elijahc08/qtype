@@ -42,6 +42,7 @@ The app checks the folder list every three seconds. Select **Refresh** if you wa
 - Use the **Format** menu for bold, italic, headings, and all three list styles.
 - Use the standard **Edit** menu for selection, clipboard, undo, redo, find, and replace.
 - Each shortcut press opens a separate note window. The menu bar icon opens settings and quits the app.
+- Unpinned note windows stay open when you work in another app. Click a note to resume editing it.
 - Use the trash button to move a note to Trash. QType asks for confirmation before it moves the file.
 - Use the pin button to float a resizable note above other windows, including eligible full-screen apps. Its width and height each stay within half the screen. QType hides its Dock icon while note windows are open. The Dock icon returns after you close all notes if its setting is on.
 Some video players and protected full-screen content can still hide other apps' windows. macOS controls those cases.
