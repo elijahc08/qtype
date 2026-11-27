@@ -1,0 +1,189 @@
+import AppKit
+import SwiftUI
+
+@main
+struct QTypeMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = QTypeDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}
+
+@MainActor
+final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let model = AppModel()
+    private var shortcutManager: ShortcutManager?
+    private var statusItem: NSStatusItem?
+    private var settingsWindow: NSWindow?
+    private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(model.showDockIcon ? .regular : .accessory)
+        model.openNote = { [weak self] note in self?.open(note) }
+        shortcutManager = ShortcutManager(model: model)
+        model.shortcuts = shortcutManager
+        shortcutManager?.registerAll()
+        installMainMenu()
+        installStatusItem()
+        if model.rootURL == nil { openSettings() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.refreshFolders()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        for (_, (_, note)) in noteWindows { note.save() }
+        model.cancelRecording()
+        shortcutManager?.releaseAll()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "QType")
+        item.button?.toolTip = "QType"
+        let menu = NSMenu()
+        menu.addItem(makeItem("New Note in General", action: #selector(newGeneral), key: ""))
+        menu.addItem(.separator())
+        menu.addItem(makeItem("Settings and Shortcuts…", action: #selector(openSettingsAction), key: ""))
+        menu.addItem(.separator())
+        menu.addItem(makeItem("Quit QType", action: #selector(quit), key: ""))
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func installMainMenu() {
+        let menu = NSMenu(title: "Main")
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "QType")
+        appMenu.addItem(makeItem("Settings…", action: #selector(openSettingsAction), key: ","))
+        appMenu.addItem(.separator())
+        appMenu.addItem(makeItem("Quit QType", action: #selector(quit), key: "q"))
+        appMenuItem.submenu = appMenu
+        menu.addItem(appMenuItem)
+
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(makeItem("New Note in General", action: #selector(newGeneral), key: "n"))
+        fileMenu.addItem(makeItem("Close Window", action: #selector(NSWindow.performClose(_:)), key: "w", target: nil))
+        fileItem.submenu = fileMenu
+        menu.addItem(fileItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(makeItem("Undo", action: Selector(("undo:")), key: "z", target: nil))
+        let redo = makeItem("Redo", action: Selector(("redo:")), key: "Z", target: nil)
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(makeItem("Cut", action: #selector(NSText.cut(_:)), key: "x", target: nil))
+        editMenu.addItem(makeItem("Copy", action: #selector(NSText.copy(_:)), key: "c", target: nil))
+        editMenu.addItem(makeItem("Paste", action: #selector(NSText.paste(_:)), key: "v", target: nil))
+        editMenu.addItem(makeItem("Select All", action: #selector(NSText.selectAll(_:)), key: "a", target: nil))
+        editMenu.addItem(.separator())
+        let find = makeItem("Find…", action: #selector(NSTextView.performFindPanelAction(_:)), key: "f", target: nil)
+        find.tag = 1
+        editMenu.addItem(find)
+        let replace = makeItem("Find and Replace…", action: #selector(NSTextView.performFindPanelAction(_:)), key: "f", target: nil)
+        replace.keyEquivalentModifierMask = [.command, .option]
+        replace.tag = 12
+        editMenu.addItem(replace)
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+
+        let formatItem = NSMenuItem()
+        let formatMenu = NSMenu(title: "Format")
+        formatMenu.addItem(makeItem("Bold", action: #selector(bold), key: "b"))
+        formatMenu.addItem(makeItem("Italic", action: #selector(italic), key: "i"))
+        formatMenu.addItem(makeItem("Heading", action: #selector(heading), key: ""))
+        formatMenu.addItem(makeItem("List", action: #selector(list), key: ""))
+        formatItem.submenu = formatMenu
+        menu.addItem(formatItem)
+
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        let preview = makeItem("Toggle Preview", action: #selector(togglePreview), key: "p")
+        preview.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(preview)
+        viewItem.submenu = viewMenu
+        menu.addItem(viewItem)
+
+        NSApp.mainMenu = menu
+    }
+
+    private func makeItem(_ title: String, action: Selector, key: String, target: AnyObject? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = target ?? self
+        return item
+    }
+
+    private func makeItem(_ title: String, action: Selector, key: String, target: NSResponder?) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = target
+        return item
+    }
+
+    @objc private func openSettingsAction(_ sender: Any?) { openSettings() }
+    @objc private func newGeneral(_ sender: Any?) {
+        if model.rootURL == nil { openSettings() }
+        else { model.createNote() }
+    }
+    @objc private func quit(_ sender: Any?) { NSApp.terminate(nil) }
+
+    private var currentNote: NoteModel? {
+        guard let window = NSApp.keyWindow else { return nil }
+        return noteWindows.values.first(where: { $0.0 === window })?.1
+    }
+    @objc private func bold(_ sender: Any?) { currentNote?.wrapSelection(prefix: "**", suffix: "**") }
+    @objc private func italic(_ sender: Any?) { currentNote?.wrapSelection(prefix: "*", suffix: "*") }
+    @objc private func heading(_ sender: Any?) { currentNote?.insertPrefix("# ") }
+    @objc private func list(_ sender: Any?) { currentNote?.insertPrefix("- ") }
+    @objc private func togglePreview(_ sender: Any?) { currentNote?.isPreview.toggle() }
+
+    private func openSettings() {
+        if let window = settingsWindow {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 520), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "QType Settings"
+        window.minSize = NSSize(width: 520, height: 390)
+        window.contentView = NSHostingView(rootView: SettingsView(model: model))
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        settingsWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func open(_ note: NoteModel) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "\(note.title).md — QType"
+        window.minSize = NSSize(width: 390, height: 280)
+        window.contentView = NSHostingView(rootView: NoteView(note: note, model: model))
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        noteWindows[note.id] = (window, note)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak window, weak note] in
+            if let editor = note?.editor { window?.makeFirstResponder(editor) }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        if settingsWindow === window { settingsWindow = nil; model.cancelRecording() }
+        if let entry = noteWindows.first(where: { $0.value.0 === window }) {
+            entry.value.1.save()
+            noteWindows.removeValue(forKey: entry.key)
+        }
+    }
+}
