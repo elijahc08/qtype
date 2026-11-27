@@ -20,15 +20,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
     private var normalWindowMetrics: [UUID: WindowMetrics] = [:]
+    private var spaceObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(model.showDockIcon ? .regular : .accessory)
+        model.updateDockPolicy = { [weak self] in self?.applyDockPolicy() }
+        applyDockPolicy()
         model.openNote = { [weak self] note in self?.open(note) }
         shortcutManager = ShortcutManager(model: model)
         model.shortcuts = shortcutManager
         shortcutManager?.registerAll()
         installMainMenu()
         installStatusItem()
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showPinnedWindows() }
+        }
         if model.rootURL == nil { openSettings() }
     }
 
@@ -37,9 +42,19 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         for (_, (_, note)) in noteWindows { note.save() }
         model.cancelRecording()
         shortcutManager?.releaseAll()
+    }
+
+    private func applyDockPolicy() {
+        let hasPinnedNote = noteWindows.values.contains { $0.1.isPinned }
+        NSApp.setActivationPolicy(model.showDockIcon && !hasPinnedNote ? .regular : .accessory)
+    }
+
+    private func showPinnedWindows() {
+        for (window, note) in noteWindows.values where note.isPinned { window.orderFrontRegardless() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -174,8 +189,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func open(_ note: NoteModel) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
+        window.hidesOnDeactivate = false
         window.minSize = NSSize(width: 390, height: 280)
         window.contentView = NSHostingView(rootView: NoteView(note: note, model: model, onDelete: { [weak self, weak note] in
             guard let note else { return }
@@ -199,9 +215,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func togglePin(_ note: NoteModel) {
         guard let window = noteWindows[note.id]?.0 else { return }
         if note.isPinned {
+            (window as? NSPanel)?.isFloatingPanel = false
             window.level = .normal
             window.titleVisibility = .visible
-            window.collectionBehavior.subtract([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling])
+            window.collectionBehavior.subtract([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
             if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
                 window.maxSize = metrics.maxSize
                 window.minSize = NSSize(width: 390, height: 280)
@@ -209,12 +226,17 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true, animate: true)
             }
             note.isPinned = false
+            applyDockPolicy()
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
+            (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
             window.titleVisibility = .hidden
-            window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenDisallowsTiling])
+            window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
+            window.hidesOnDeactivate = false
+            applyDockPolicy()
+            window.orderFrontRegardless()
             constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
         }
     }
@@ -271,6 +293,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             entry.value.1.save()
             noteWindows.removeValue(forKey: entry.key)
             normalWindowMetrics.removeValue(forKey: entry.key)
+            applyDockPolicy()
         }
     }
 }

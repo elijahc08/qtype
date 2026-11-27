@@ -67,6 +67,9 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("App behavior").font(.headline)
                     Toggle("Show Dock icon", isOn: Binding(get: { model.showDockIcon }, set: { model.setDockIcon($0) }))
+                    Text("QType hides its Dock icon while a note is pinned. The icon returns when you unpin every note.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("Start QType at login", isOn: Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) }))
                     Text("The menu bar icon stays available while QType runs. Quit QType from its menu when you finish.")
                         .font(.caption)

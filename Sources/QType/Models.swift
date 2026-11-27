@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
     @Published var testMessage: String?
 
     var openNote: ((NoteModel) -> Void)?
+    var updateDockPolicy: (() -> Void)?
     var shortcuts: ShortcutManager?
     private var refreshTimer: Timer?
     private var localMonitor: Any?
@@ -247,7 +248,7 @@ final class AppModel: ObservableObject {
 
     func setDockIcon(_ show: Bool) {
         showDockIcon = show
-        NSApp.setActivationPolicy(show ? .regular : .accessory)
+        updateDockPolicy?()
         persist()
     }
 
