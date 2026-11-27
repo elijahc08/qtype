@@ -69,6 +69,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(makeItem("New Note in General", action: #selector(newGeneral), key: "n"))
+        fileMenu.addItem(makeItem("Move Note to Trash…", action: #selector(deleteCurrentNote), key: ""))
         fileMenu.addItem(makeItem("Close Window", action: #selector(NSWindow.performClose(_:)), key: "w", target: nil))
         fileItem.submenu = fileMenu
         menu.addItem(fileItem)
@@ -135,6 +136,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { model.createNote() }
     }
     @objc private func quit(_ sender: Any?) { NSApp.terminate(nil) }
+    @objc private func deleteCurrentNote(_ sender: Any?) {
+        guard let note = currentNote else { return }
+        confirmDelete(note)
+    }
 
     private var currentNote: NoteModel? {
         guard let window = NSApp.keyWindow else { return nil }
@@ -170,7 +175,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
         window.minSize = NSSize(width: 390, height: 280)
-        window.contentView = NSHostingView(rootView: NoteView(note: note, model: model))
+        window.contentView = NSHostingView(rootView: NoteView(note: note, model: model, onDelete: { [weak self, weak note] in
+            guard let note else { return }
+            self?.confirmDelete(note)
+        }))
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -179,6 +187,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { [weak window, weak note] in
             if let editor = note?.editor { window?.makeFirstResponder(editor) }
+        }
+    }
+
+    private func confirmDelete(_ note: NoteModel) {
+        guard let window = noteWindows[note.id]?.0 else { return }
+        let alert = NSAlert()
+        alert.messageText = "Move \(note.title).md to Trash?"
+        alert.informativeText = "You can restore this note from Trash."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Move to Trash")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak window, weak note] response in
+            guard response == .alertFirstButtonReturn, let note else { return }
+            if note.moveToTrash() { window?.close() }
         }
     }
 

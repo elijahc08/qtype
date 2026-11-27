@@ -129,6 +129,7 @@ private struct RuleRow: View {
 struct NoteView: View {
     @ObservedObject var note: NoteModel
     @ObservedObject var model: AppModel
+    let onDelete: () -> Void
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -154,8 +155,12 @@ struct NoteView: View {
                 .accessibilityLabel("Destination folder")
                 Button(note.isPreview ? "Edit" : "Preview") { note.isPreview.toggle() }
                     .accessibilityLabel(note.isPreview ? "Edit Markdown source" : "Preview Markdown")
+                Button(action: onDelete) { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Move note to Trash")
+                    .accessibilityLabel("Delete note")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 10)
             .padding(.vertical, 12)
 
             Divider()
@@ -166,7 +171,7 @@ struct NoteView: View {
                         Text(previewText)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(24)
+                            .padding(12)
                     }
                     .background(Color(nsColor: .textBackgroundColor))
                 } else {
@@ -191,7 +196,7 @@ struct NoteView: View {
                     .accessibilityLabel("Save status: \(note.saveState)")
             }
             .font(.caption)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -226,7 +231,8 @@ private struct EditorTextView: NSViewRepresentable {
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
-        editor.textContainerInset = NSSize(width: 20, height: 20)
+        editor.textContainerInset = NSSize(width: 2, height: 12)
+        editor.textContainer?.lineFragmentPadding = 4
         editor.font = .systemFont(ofSize: 16)
         editor.textColor = .labelColor
         editor.backgroundColor = .textBackgroundColor

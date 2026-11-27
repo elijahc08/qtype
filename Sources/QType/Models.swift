@@ -279,6 +279,7 @@ final class NoteModel: ObservableObject, Identifiable {
     private(set) var fileURL: URL
     weak var editor: NSTextView?
     private var pendingSave: DispatchWorkItem?
+    private var isDeleted = false
 
     init(fileURL: URL, rootURL: URL, folders: [String]) {
         self.fileURL = fileURL
@@ -300,6 +301,7 @@ final class NoteModel: ObservableObject, Identifiable {
 
     func save() {
         pendingSave?.cancel()
+        guard !isDeleted else { return }
         do {
             try Data(text.utf8).write(to: fileURL, options: .atomic)
             saveState = "Saved"
@@ -307,6 +309,22 @@ final class NoteModel: ObservableObject, Identifiable {
         } catch {
             saveState = "Save failed"
             self.error = "Could not save this note: \(error.localizedDescription)"
+        }
+    }
+
+    func moveToTrash() -> Bool {
+        pendingSave?.cancel()
+        guard !isDeleted else { return true }
+        save()
+        guard saveState == "Saved" else { return false }
+        do {
+            try FileManager.default.trashItem(at: fileURL, resultingItemURL: nil)
+            isDeleted = true
+            return true
+        } catch {
+            self.error = "Could not move this note to Trash: \(error.localizedDescription)"
+            saveState = "Delete failed"
+            return false
         }
     }
 

@@ -41,6 +41,7 @@ The app checks the folder list every three seconds. Select **Refresh** if you wa
 - Use the **Format** menu for bold, italic, headings, and all three list styles.
 - Use the standard **Edit** menu for selection, clipboard, undo, redo, find, and replace.
 - Each shortcut press opens a separate note window. The menu bar icon opens settings and quits the app.
+- Use the trash button to move a note to Trash. QType asks for confirmation before it moves the file.
 
 ## Local data and permissions
 
