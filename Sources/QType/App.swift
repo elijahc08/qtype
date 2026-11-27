@@ -54,7 +54,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showPinnedWindows() {
-        for (window, note) in noteWindows.values where note.isPinned { window.orderFrontRegardless() }
+        for (window, note) in noteWindows.values where note.isPinned {
+            window.orderOut(nil)
+            window.orderFrontRegardless()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -215,6 +218,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func togglePin(_ note: NoteModel) {
         guard let window = noteWindows[note.id]?.0 else { return }
         if note.isPinned {
+            window.orderOut(nil)
             (window as? NSPanel)?.isFloatingPanel = false
             window.level = .normal
             window.titleVisibility = .visible
@@ -227,15 +231,17 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             note.isPinned = false
             applyDockPolicy()
+            window.orderFrontRegardless()
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
+            window.orderOut(nil)
+            applyDockPolicy()
             (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
             window.titleVisibility = .hidden
             window.collectionBehavior.formUnion([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary])
             window.hidesOnDeactivate = false
-            applyDockPolicy()
             window.orderFrontRegardless()
             constrainPinnedWindow(window, preferredSize: NSSize(width: 340, height: 300))
         }
