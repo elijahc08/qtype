@@ -100,13 +100,15 @@ final class AppModel: ObservableObject {
             return
         }
         var found: [String] = []
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-        if let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles], errorHandler: nil) {
-            for case let url as URL in enumerator {
-                guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        if let enumerator = FileManager.default.enumerator(atPath: root.path) {
+            for case let relativePath as String in enumerator {
+                let url = root.appendingPathComponent(relativePath)
+                if url.lastPathComponent.hasPrefix(".") { enumerator.skipDescendants(); continue }
+                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
                 if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
                 if values.isDirectory == true {
-                    found.append(String(url.path.dropFirst(root.path.count + 1)))
+                    found.append(relativePath)
                 }
             }
         }
