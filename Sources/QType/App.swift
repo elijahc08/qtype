@@ -58,7 +58,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func applyDockPolicy() {
-        let policy: NSApplication.ActivationPolicy = model.showDockIcon ? .regular : .accessory
+        let policy: NSApplication.ActivationPolicy = model.showDockIcon && noteWindows.isEmpty ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
@@ -84,9 +84,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let noteID = focusedPinnedNoteID else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.focusedPinnedNoteID == noteID,
-                  let (window, note) = self.noteWindows[noteID], note.isPinned,
-                  !window.isKeyWindow || !NSApp.isActive else { return }
-            self.focusNote(window, note: note)
+                  let (window, note) = self.noteWindows[noteID], note.isPinned else { return }
+            if !window.isOnActiveSpace { window.orderFrontRegardless() }
+            if !window.isKeyWindow || !NSApp.isActive { self.focusNote(window, note: note) }
         }
     }
 
@@ -241,6 +241,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         noteWindows[note.id] = (window, note)
+        applyDockPolicy()
         window.makeKeyAndOrderFront(nil)
         note.isActive = window.isKeyWindow
         NSApp.activate(ignoringOtherApps: true)
@@ -291,8 +292,9 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func focusNote(_ window: NSWindow, note: NoteModel) {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        if window.isVisible { window.makeKey() }
+        else { window.makeKeyAndOrderFront(nil) }
         if !note.isPreview, let editor = note.editor { window.makeFirstResponder(editor) }
     }
 
@@ -364,6 +366,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             normalWindowMetrics.removeValue(forKey: entry.key)
             if focusedPinnedNoteID == entry.key { focusedPinnedNoteID = nil }
             stopWatchingOutsideClicksIfNeeded()
+            applyDockPolicy()
         }
     }
 }

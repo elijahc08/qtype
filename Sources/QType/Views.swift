@@ -66,8 +66,8 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("App behavior").font(.headline)
-                    Toggle("Show Dock icon", isOn: Binding(get: { model.showDockIcon }, set: { model.setDockIcon($0) }))
-                    Text("QType hides its Dock icon while a note is pinned. The icon returns when you unpin every note.")
+                    Toggle("Show Dock icon when notes are closed", isOn: Binding(get: { model.showDockIcon }, set: { model.setDockIcon($0) }))
+                    Text("QType hides its Dock icon while note windows are open so pinned notes can stay over full-screen apps.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Toggle("Start QType at login", isOn: Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) }))
