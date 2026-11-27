@@ -69,7 +69,7 @@ final class AppModel: ObservableObject {
     func chooseFolder() {
         let panel = NSOpenPanel()
         panel.title = "Choose a place for QType"
-        panel.message = "Select an existing QType folder, or select its parent folder. QType creates only its general folder."
+        panel.message = "Select an existing QType folder, or select its parent. QType creates only general. Choose a folder outside iCloud for notes that stay on this Mac."
         panel.prompt = "Use Folder"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -181,6 +181,7 @@ final class AppModel: ObservableObject {
     }
 
     func cancelRecording() {
+        if recordingRuleID != nil { testMessage = nil }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         localMonitor = nil
         recordingRuleID = nil

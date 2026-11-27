@@ -2,7 +2,9 @@
 set -euo pipefail
 
 project_dir="${0:A:h}"
-app_dir="$project_dir/outputs/QType.app"
+qtype_build_dir="$(mktemp -d "${TMPDIR:-/tmp}/qtype-build.XXXXXX")"
+trap 'rm -rf "$qtype_build_dir"' EXIT
+app_dir="$qtype_build_dir/QType.app"
 binary_dir="$app_dir/Contents/MacOS"
 mkdir -p "$binary_dir"
 
@@ -29,8 +31,11 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-xattr -cr "$app_dir"
 codesign --force --sign - "$app_dir"
-xattr -d com.apple.FinderInfo "$app_dir" 2>/dev/null || true
 codesign --verify --deep --strict "$app_dir"
-echo "Built $app_dir"
+mkdir -p "$project_dir/outputs"
+ditto -c -k --sequesterRsrc --keepParent "$app_dir" "$project_dir/outputs/QType.zip"
+rm -rf "$project_dir/outputs/QType.app"
+ditto "$app_dir" "$project_dir/outputs/QType.app"
+xattr -d com.apple.FinderInfo "$project_dir/outputs/QType.app" 2>/dev/null || true
+echo "Built $project_dir/outputs/QType.app and QType.zip"

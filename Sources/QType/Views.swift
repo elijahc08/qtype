@@ -21,7 +21,7 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button(model.rootURL == nil ? "Choose Folder…" : "Change…") { model.chooseFolder() }
                     }
-                    Text("Choose an existing QType folder, or choose a parent folder. QType creates only the general folder.")
+                    Text("Choose an existing QType folder, or choose its parent. QType creates only general. Choose a local folder if you do not want macOS to sync your notes.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if model.rootURL != nil {
