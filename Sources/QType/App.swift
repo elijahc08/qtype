@@ -93,10 +93,14 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func reattachPinnedWindows() {
-        for (window, note) in noteWindows.values where note.isPinned {
-            window.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            for (window, note) in self.noteWindows.values where note.isPinned {
+                window.orderOut(nil)
+                window.orderFrontRegardless()
+            }
+            self.restorePinnedFocusAfterWindowChange()
         }
-        restorePinnedFocusAfterWindowChange()
     }
 
     private func activeAppFillsScreen() -> Bool {
