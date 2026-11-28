@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 @main
@@ -19,6 +20,8 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var noteWindows: [UUID: (NSWindow, NoteModel)] = [:]
+    private var normalWindows: [UUID: NSPanel] = [:]
+    private var pinnedWindows: [UUID: NSPanel] = [:]
     private var normalWindowMetrics: [UUID: WindowMetrics] = [:]
     private var focusedPinnedNoteID: UUID?
     private var outsideClickMonitor: Any?
@@ -58,7 +61,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func applyDockPolicy() {
-        let policy: NSApplication.ActivationPolicy = model.showDockIcon && noteWindows.isEmpty ? .regular : .accessory
+        let policy: NSApplication.ActivationPolicy = model.showDockIcon || !noteWindows.isEmpty ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
@@ -94,6 +97,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.orderFrontRegardless()
         }
         restorePinnedFocusAfterWindowChange()
+    }
+
+    private func activeAppFillsScreen() -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let frontWindow = windows.first(where: {
+                  ($0[kCGWindowLayer as String] as? Int) == 0 &&
+                  ($0[kCGWindowOwnerPID as String] as? Int32) != ProcessInfo.processInfo.processIdentifier
+              }),
+              let bounds = frontWindow[kCGWindowBounds as String] as? [String: Any],
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+        return NSScreen.screens.contains { screen in
+            abs(rect.width - screen.frame.width) < 4 &&
+            abs(rect.height - screen.frame.height) < 4
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -228,6 +245,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func open(_ note: NoteModel) {
+        let shouldPin = activeAppFillsScreen()
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
         window.animationBehavior = .none
@@ -246,47 +264,64 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self
+        let pinned = NSPanel(contentRect: window.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        pinned.title = window.title
+        pinned.animationBehavior = .none
+        pinned.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        pinned.isFloatingPanel = true
+        pinned.hidesOnDeactivate = false
+        pinned.level = .floating
+        pinned.titleVisibility = .hidden
+        pinned.isReleasedWhenClosed = false
+        pinned.delegate = self
+        normalWindows[note.id] = window
+        pinnedWindows[note.id] = pinned
         noteWindows[note.id] = (window, note)
+        if shouldPin { togglePin(note) }
+        else { window.makeKeyAndOrderFront(nil) }
         applyDockPolicy()
-        window.makeKeyAndOrderFront(nil)
-        note.isActive = window.isKeyWindow
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async { [weak window, weak note] in
-            if let editor = note?.editor { window?.makeFirstResponder(editor) }
+        let activeWindow = noteWindows[note.id]?.0
+        note.isActive = activeWindow?.isKeyWindow == true
+        DispatchQueue.main.async { [weak activeWindow, weak note] in
+            if let editor = note?.editor { activeWindow?.makeFirstResponder(editor) }
         }
     }
 
     private func togglePin(_ note: NoteModel) {
-        guard let window = noteWindows[note.id]?.0 else { return }
+        guard let window = noteWindows[note.id]?.0,
+              let normal = normalWindows[note.id],
+              let pinned = pinnedWindows[note.id],
+              let content = window.contentView else { return }
         if note.isPinned {
-            (window as? NSPanel)?.isFloatingPanel = false
-            window.level = .normal
-            window.hidesOnDeactivate = false
-            window.collectionBehavior = [.managed]
-            window.titleVisibility = .visible
-            if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
-                window.maxSize = metrics.maxSize
-                window.minSize = NSSize(width: 390, height: 280)
-                let frame = window.frame
-                window.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: true)
-            }
             note.isPinned = false
+            if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
+                normal.maxSize = metrics.maxSize
+                normal.minSize = NSSize(width: 390, height: 280)
+                let frame = window.frame
+                normal.setFrame(NSRect(x: frame.minX, y: frame.maxY - metrics.size.height, width: metrics.size.width, height: metrics.size.height), display: false)
+            }
+            pinned.contentView = NSView()
+            normal.contentView = content
+            noteWindows[note.id] = (normal, note)
+            normal.makeKeyAndOrderFront(nil)
+            pinned.orderOut(nil)
             if focusedPinnedNoteID == note.id { focusedPinnedNoteID = nil }
             stopWatchingOutsideClicksIfNeeded()
-            focusNoteAfterPinChange(window, note: note)
+            focusNoteAfterPinChange(normal, note: note)
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
-            (window as? NSPanel)?.isFloatingPanel = true
-            window.level = .floating
-            window.hidesOnDeactivate = false
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            window.titleVisibility = .hidden
-            constrainPinnedWindow(window)
-            window.orderFrontRegardless()
+            pinned.setFrame(window.frame, display: false)
+            normal.contentView = NSView()
+            pinned.contentView = content
+            noteWindows[note.id] = (pinned, note)
+            constrainPinnedWindow(pinned)
+            pinned.makeKeyAndOrderFront(nil)
+            normal.orderOut(nil)
             focusedPinnedNoteID = note.id
             watchOutsideClicks()
-            focusNoteAfterPinChange(window, note: note)
+            focusNoteAfterPinChange(pinned, note: note)
         }
     }
 
@@ -372,6 +407,14 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let entry = noteWindows.first(where: { $0.value.0 === window }) {
             entry.value.1.save()
             noteWindows.removeValue(forKey: entry.key)
+            if let normal = normalWindows.removeValue(forKey: entry.key), normal !== window {
+                normal.delegate = nil
+                normal.close()
+            }
+            if let pinned = pinnedWindows.removeValue(forKey: entry.key), pinned !== window {
+                pinned.delegate = nil
+                pinned.close()
+            }
             normalWindowMetrics.removeValue(forKey: entry.key)
             if focusedPinnedNoteID == entry.key { focusedPinnedNoteID = nil }
             stopWatchingOutsideClicksIfNeeded()
