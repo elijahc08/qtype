@@ -179,6 +179,19 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         formatItem.submenu = formatMenu
         menu.addItem(formatItem)
 
+        let insertItem = NSMenuItem()
+        let insertMenu = NSMenu(title: "Insert")
+        for feature in MarkdownInsert.allCases {
+            if feature == .table { insertMenu.addItem(.separator()) }
+            let shortcut = feature.shortcut
+            let item = makeItem(feature.title, action: #selector(insertMarkdownAction(_:)), key: shortcut?.0 ?? "")
+            item.tag = feature.rawValue
+            if let shortcut { item.keyEquivalentModifierMask = shortcut.1 }
+            insertMenu.addItem(item)
+        }
+        insertItem.submenu = insertMenu
+        menu.addItem(insertItem)
+
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         let preview = makeItem("Toggle Preview", action: #selector(togglePreview), key: "p")
@@ -223,6 +236,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func dashedList(_ sender: Any?) { currentNote?.insertPrefix("- ") }
     @objc private func dottedList(_ sender: Any?) { currentNote?.insertPrefix("* ") }
     @objc private func numberedList(_ sender: Any?) { currentNote?.insertPrefix("1. ") }
+    @objc private func insertMarkdownAction(_ sender: NSMenuItem) {
+        guard let feature = MarkdownInsert(rawValue: sender.tag), let note = currentNote else { return }
+        note.requestMarkdownInsert(feature)
+    }
     @objc private func togglePreview(_ sender: Any?) { currentNote?.isPreview.toggle() }
 
     private func openSettings() {

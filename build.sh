@@ -15,9 +15,10 @@ for size in 16 32 128 256 512; do
   sips -z "$double_size" "$double_size" "$project_dir/Resources/QTypeIcon.png" --out "$iconset_dir/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$app_dir/Contents/Resources/QTypeIcon.icns" "$iconset_dir"
+cp "$project_dir/Resources/MarkdownPreview.js" "$app_dir/Contents/Resources/MarkdownPreview.js"
 
 swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -Onone \
-  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement \
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit \
   "$project_dir"/Sources/QType/*.swift -o "$binary_dir/QType"
 
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'

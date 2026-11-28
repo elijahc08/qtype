@@ -281,6 +281,7 @@ final class NoteModel: ObservableObject, Identifiable {
     let rootURL: URL
     private(set) var fileURL: URL
     weak var editor: NSTextView?
+    private var pendingMarkdownInsert: MarkdownInsert?
     private var pendingSave: DispatchWorkItem?
     private var isDeleted = false
 
@@ -383,5 +384,47 @@ final class NoteModel: ObservableObject, Identifiable {
         let line = source.lineRange(for: selection)
         editor.insertText(prefix, replacementRange: NSRange(location: line.location, length: 0))
         editor.window?.makeFirstResponder(editor)
+    }
+
+    func insertMarkdown(_ feature: MarkdownInsert) {
+        guard let editor else { return }
+        let selection = editor.selectedRange()
+        let source = editor.string as NSString
+        let selectedText = source.substring(with: selection)
+        let editableText = selectedText.isEmpty ? feature.placeholder : selectedText
+        let marker = "{{text}}"
+        var template = feature.template
+        if feature == .footnote {
+            var number = 1
+            while source.range(of: "[^\(number)]").location != NSNotFound { number += 1 }
+            template = template.replacingOccurrences(of: "[^1]", with: "[^\(number)]")
+        }
+        let markerRange = (template as NSString).range(of: marker)
+        let body = template.replacingOccurrences(of: marker, with: editableText)
+        let before = source.substring(to: selection.location)
+        let after = source.substring(from: NSMaxRange(selection))
+        let leadingNewline = feature.isBlock && !before.isEmpty && !before.hasSuffix("\n") ? "\n" : ""
+        let trailingNewline = feature.isBlock && !after.isEmpty && !after.hasPrefix("\n") && !body.hasSuffix("\n") ? "\n" : ""
+        editor.insertText(leadingNewline + body + trailingNewline, replacementRange: selection)
+        if markerRange.location != NSNotFound {
+            editor.setSelectedRange(NSRange(location: selection.location + leadingNewline.utf16.count + markerRange.location,
+                                            length: editableText.utf16.count))
+        }
+        editor.window?.makeFirstResponder(editor)
+    }
+
+    func requestMarkdownInsert(_ feature: MarkdownInsert) {
+        if isPreview {
+            pendingMarkdownInsert = feature
+            isPreview = false
+        } else {
+            insertMarkdown(feature)
+        }
+    }
+
+    func performPendingMarkdownInsert() {
+        guard let feature = pendingMarkdownInsert, !isPreview else { return }
+        pendingMarkdownInsert = nil
+        insertMarkdown(feature)
     }
 }

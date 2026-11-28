@@ -164,6 +164,18 @@ struct NoteView: View {
                     else { Text(note.isPreview ? "Edit" : "Preview") }
                 }
                     .accessibilityLabel(note.isPreview ? "Edit Markdown source" : "Preview Markdown")
+                if note.isPinned {
+                    Menu {
+                        ForEach(MarkdownInsert.allCases, id: \.rawValue) { feature in
+                            Button(feature.title) { note.requestMarkdownInsert(feature) }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("Insert Markdown")
+                    .accessibilityLabel("Insert Markdown")
+                }
                 Button(action: onTogglePin) { Image(systemName: note.isPinned ? "pin.fill" : "pin") }
                     .buttonStyle(.borderless)
                     .foregroundColor(note.isPinned ? (note.isActive ? .accentColor : .secondary) : .secondary)
@@ -182,13 +194,7 @@ struct NoteView: View {
 
             Group {
                 if note.isPreview {
-                    ScrollView {
-                        Text(previewText)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                    }
-                    .background(Color(nsColor: .textBackgroundColor))
+                    MarkdownPreviewView(note: note)
                 } else {
                     EditorTextView(note: note)
                 }
@@ -216,10 +222,6 @@ struct NoteView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onReceive(model.$folders) { note.availableFolders = $0 }
-    }
-
-    private var previewText: AttributedString {
-        (try? AttributedString(markdown: note.text)) ?? AttributedString(note.text)
     }
 
     private func commitName() {
@@ -257,6 +259,10 @@ private struct EditorTextView: NSViewRepresentable {
         editor.delegate = context.coordinator
         scroll.documentView = editor
         note.editor = editor
+        DispatchQueue.main.async { [weak note, weak editor] in
+            guard let note, let editor, note.editor === editor else { return }
+            note.performPendingMarkdownInsert()
+        }
         return scroll
     }
 

@@ -31,6 +31,8 @@ final class ShortcutManager {
         guard let model else { return }
         var statuses: [UUID: String] = [:]
         var claimed: Set<String> = []
+        let appShortcuts = Set(MarkdownInsert.allCases.compactMap(\.shortcutLabel))
+            .union(["⌘N", "⌘Q", "⌘W", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌘A", "⌘F", "⌥⌘F", "⌘,", "⇧⌘P"])
         for (index, rule) in model.rules.enumerated() {
             if rule.paused { statuses[rule.id] = "Paused"; continue }
             if let recordingID = model.recordingRuleID {
@@ -40,6 +42,10 @@ final class ShortcutManager {
             if !rule.isComplete { statuses[rule.id] = "Unavailable: record a shortcut"; continue }
             if model.rootURL == nil || !model.folders.contains(rule.folder) {
                 statuses[rule.id] = "Unavailable: choose an existing folder"
+                continue
+            }
+            if appShortcuts.contains(rule.label) {
+                statuses[rule.id] = "Unavailable: QType uses this shortcut in its menus"
                 continue
             }
             let key = "\(rule.keyCode)-\(rule.modifiers)"

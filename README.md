@@ -1,6 +1,6 @@
 # QType
 
-QType is a small Mac app for quick, local Markdown notes. It uses SwiftUI, AppKit, Carbon, and other Apple frameworks. It has no accounts or network features.
+QType is a small Mac app for quick, local Markdown notes. It uses SwiftUI, AppKit, Carbon, and WebKit. It has no accounts or network features.
 The Dock icon shows blank pinned notes. The source image is in `Resources/QTypeIcon.png`, and the build script makes the Mac icon file.
 
 ## Requirements
@@ -40,6 +40,10 @@ The app checks the folder list every three seconds. Select **Refresh** if you wa
 - Type `- ` for dashes, `. ` for dots, or `1. ` for numbers. QType stores dots as valid Markdown `* ` markers.
 - Press Return to continue a list. Press Return on an empty item to end it. Use Tab and Shift-Tab for sublists.
 - Use the **Format** menu for bold, italic, headings, and all three list styles.
+- Use the **Insert** menu to add any element from the [Markdown Guide cheat sheet](https://www.markdownguide.org/cheat-sheet/). The menu shows each available keyboard shortcut. You can also type normal Markdown syntax.
+- Press Command-E for inline code, Command-K for a link, Command-T for a table, or Command-L for a task list. Use Command-Shift-E for a code block. Other Insert shortcuts appear in the menu.
+- A pinned note has an Insert button because its app menu is hidden. QType marks a global note shortcut unavailable if it conflicts with an app menu shortcut.
+- Preview supports headings, emphasis, quotes, lists, code, rules, links, images, tables, footnotes, heading IDs, definitions, strikethrough, tasks, emoji, highlight, subscript, and superscript. Task boxes in Preview are read only; edit their Markdown to change them.
 - Use the standard **Edit** menu for selection, clipboard, undo, redo, find, and replace.
 - Each shortcut press opens a separate note window. The menu bar icon opens settings and quits the app.
 - Unpinned note windows stay open when you work in another app. Click a note to resume editing it.
@@ -59,3 +63,15 @@ The **Start QType at login** setting is off until you enable it. macOS may ask y
 macOS can reject a global shortcut that another app or the system has registered. QType reports that failure. Other app shortcuts and Apple Shortcuts cannot always be inspected. Use **Test** to confirm that QType receives your key combination.
 
 This build uses a local ad hoc signature. It is intended for this Mac and is not notarized for distribution.
+
+## Preview source
+
+QType bundles the Markdown preview code in `Resources/MarkdownPreview.js`. The app loads it locally. It does not fetch preview code or note content from the internet. The preview packages and their notices are in `Preview/THIRD_PARTY_LICENSES.md`.
+
+The checked-in bundle builds with the app. If you change `Preview/index.js` or its packages, install Node.js and run:
+
+```sh
+npm ci --prefix Preview
+npm run bundle --prefix Preview
+./script/build_and_run.sh --verify
+```
