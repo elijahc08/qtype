@@ -78,11 +78,20 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func reattachPinnedWindows() {
+        let focusedNoteID = focusedPinnedNoteID
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
             for (window, note) in self.noteWindows.values where note.isPinned {
                 window.orderOut(nil)
                 window.orderFrontRegardless()
+            }
+            guard let focusedNoteID, self.focusedPinnedNoteID == focusedNoteID,
+                  let (window, note) = self.noteWindows[focusedNoteID], note.isPinned,
+                  window.isOnActiveSpace else { return }
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+            if !window.isKeyWindow { window.makeKey() }
+            if !note.isPreview, let editor = note.editor, window.firstResponder !== editor {
+                window.makeFirstResponder(editor)
             }
         }
     }
