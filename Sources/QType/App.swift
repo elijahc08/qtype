@@ -267,7 +267,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pinned = NSPanel(contentRect: window.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         pinned.title = window.title
         pinned.animationBehavior = .none
-        pinned.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        pinned.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .stationary]
         pinned.isFloatingPanel = true
         pinned.hidesOnDeactivate = false
         pinned.level = .floating
