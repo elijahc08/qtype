@@ -257,6 +257,7 @@ private struct EditorTextView: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.string = note.text
         editor.delegate = context.coordinator
+        editor.onInsertMarkdown = { [weak note] feature in note?.requestMarkdownInsert(feature) }
         scroll.documentView = editor
         note.editor = editor
         DispatchQueue.main.async { [weak note, weak editor] in
@@ -284,6 +285,16 @@ private struct EditorTextView: NSViewRepresentable {
 }
 
 final class MarkdownTextView: NSTextView {
+    var onInsertMarkdown: ((MarkdownInsert) -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if let feature = MarkdownInsert.matching(event), let onInsertMarkdown {
+            onInsertMarkdown(feature)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     private struct ListLine {
         let indent: String
         let marker: String

@@ -67,6 +67,15 @@ enum MarkdownInsert: Int, CaseIterable {
         return modifiers + key.uppercased()
     }
 
+    static func matching(_ event: NSEvent) -> MarkdownInsert? {
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        guard let key = event.charactersIgnoringModifiers?.lowercased() else { return nil }
+        return allCases.first { feature in
+            guard let shortcut = feature.shortcut else { return false }
+            return shortcut.0 == key && shortcut.1 == flags
+        }
+    }
+
     var isBlock: Bool {
         switch self {
         case .heading1, .heading2, .heading3, .blockquote, .orderedList, .unorderedList,

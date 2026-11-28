@@ -82,7 +82,6 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
             for (window, note) in self.noteWindows.values where note.isPinned {
-                window.orderOut(nil)
                 window.orderFrontRegardless()
             }
             guard let focusedNoteID, self.focusedPinnedNoteID == focusedNoteID,
@@ -320,7 +319,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             applyDockPolicy()
             (window as? NSPanel)?.isFloatingPanel = true
             window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary]
+            window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .stationary]
             window.titleVisibility = .hidden
             window.hidesOnDeactivate = false
             window.orderFrontRegardless()
