@@ -61,7 +61,8 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func applyDockPolicy() {
-        let policy: NSApplication.ActivationPolicy = model.showDockIcon || !noteWindows.isEmpty ? .regular : .accessory
+        let hasPinnedNote = noteWindows.values.contains { $0.1.isPinned }
+        let policy: NSApplication.ActivationPolicy = !hasPinnedNote && (model.showDockIcon || !noteWindows.isEmpty) ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
@@ -252,6 +253,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func open(_ note: NoteModel) {
         let shouldPin = activeAppFillsScreen()
+        if !shouldPin && NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "\(note.title).md — QType"
         window.animationBehavior = .none
@@ -273,10 +275,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pinned = NSPanel(contentRect: window.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         pinned.title = window.title
         pinned.animationBehavior = .none
-        pinned.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary]
+        pinned.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .fullScreenDisallowsTiling, .stationary]
         pinned.isFloatingPanel = true
         pinned.hidesOnDeactivate = false
-        pinned.level = .statusBar
+        pinned.level = .floating
         pinned.titleVisibility = .hidden
         pinned.isReleasedWhenClosed = false
         pinned.delegate = self
@@ -301,6 +303,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let content = window.contentView else { return }
         if note.isPinned {
             note.isPinned = false
+            applyDockPolicy()
             if let metrics = normalWindowMetrics.removeValue(forKey: note.id) {
                 normal.maxSize = metrics.maxSize
                 normal.minSize = NSSize(width: 390, height: 280)
@@ -318,6 +321,7 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             normalWindowMetrics[note.id] = WindowMetrics(size: window.frame.size, maxSize: window.maxSize)
             note.isPinned = true
+            applyDockPolicy()
             pinned.setFrame(window.frame, display: false)
             normal.contentView = NSView()
             pinned.contentView = content
