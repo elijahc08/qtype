@@ -104,16 +104,18 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func activeAppFillsScreen() -> Bool {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-              let frontWindow = windows.first(where: {
-                  ($0[kCGWindowLayer as String] as? Int) == 0 &&
-                  ($0[kCGWindowOwnerPID as String] as? Int32) != ProcessInfo.processInfo.processIdentifier
-              }),
-              let bounds = frontWindow[kCGWindowBounds as String] as? [String: Any],
-              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-        return NSScreen.screens.contains { screen in
-            abs(rect.width - screen.frame.width) < 4 &&
-            abs(rect.height - screen.frame.height) < 4
+        guard let processID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              processID != ProcessInfo.processInfo.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return windows.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == processID,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return NSScreen.screens.contains { screen in
+                abs(rect.width - screen.frame.width) < 4 &&
+                abs(rect.height - screen.frame.height) < 4
+            }
         }
     }
 
@@ -271,10 +273,10 @@ final class QTypeDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pinned = NSPanel(contentRect: window.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         pinned.title = window.title
         pinned.animationBehavior = .none
-        pinned.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .stationary]
+        pinned.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary]
         pinned.isFloatingPanel = true
         pinned.hidesOnDeactivate = false
-        pinned.level = .floating
+        pinned.level = .statusBar
         pinned.titleVisibility = .hidden
         pinned.isReleasedWhenClosed = false
         pinned.delegate = self
