@@ -6,6 +6,13 @@ enum MarkdownInsert: Int, CaseIterable {
     case table, codeBlock, footnote, headingID, definitionList, strikethrough
     case taskList, emoji, highlight, subscriptText, superscriptText
 
+    var isBasic: Bool { rawValue <= MarkdownInsert.codeBlock.rawValue }
+
+    var menuLabel: String {
+        if let shortcutLabel { return "\(title)  \(shortcutLabel)" }
+        return title
+    }
+
     var title: String {
         switch self {
         case .heading1: "Heading 1"

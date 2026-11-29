@@ -7,10 +7,8 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("QType")
+                Text("Settings")
                     .font(.title2.weight(.semibold))
-                Text("Make a note with a shortcut. QType saves each note in your chosen folder.")
-                    .foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Notes folder").font(.headline)
@@ -21,7 +19,7 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button(model.rootURL == nil ? "Choose Folder…" : "Change…") { model.chooseFolder() }
                     }
-                    Text("Choose an existing QType folder, or choose its parent. QType creates only general. Choose a local folder if you do not want macOS to sync your notes.")
+                    Text("QType creates general. Add other folders in Finder.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if model.rootURL != nil {
@@ -52,7 +50,10 @@ struct SettingsView: View {
                         RuleRow(model: model, rule: rule)
                         Divider()
                     }
-                    Text("QType checks whether macOS accepts each global shortcut. It cannot inspect every app shortcut or all Apple Shortcuts conflicts.")
+                    Text("Select Test to check a new shortcut.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("QType can check its own keys and macOS registration. It cannot inspect every other app’s shortcuts.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let testMessage = model.testMessage {
@@ -67,11 +68,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("App behavior").font(.headline)
                     Toggle("Show Dock icon when notes are closed", isOn: Binding(get: { model.showDockIcon }, set: { model.setDockIcon($0) }))
-                    Text("Pinned notes hide the Dock icon and app menu so they can stay over full-screen apps. The menu bar control stays available.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Toggle("Start QType at login", isOn: Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) }))
-                    Text("The menu bar icon stays available while QType runs. Quit QType from its menu when you finish.")
+                    Text("Web images stay hidden in Preview. Extended Markdown may look different in other apps.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -86,6 +84,116 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 520, minHeight: 390)
+        .onAppear { model.refreshFolders() }
+    }
+}
+
+struct NoteBrowserView: View {
+    @ObservedObject var model: AppModel
+    let openNote: (URL) -> Void
+    @State private var query = ""
+    @State private var folder = ""
+    @State private var selectedURL: URL?
+    @State private var keyboardMonitor: Any?
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Open Note")
+                .font(.title2.weight(.semibold))
+            TextField("Search names and note text", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .onSubmit {
+                    openSelectedNote()
+                }
+                .accessibilityLabel("Search notes")
+            HStack {
+                Text(query.isEmpty ? "Recent notes" : "Search results")
+                    .font(.headline)
+                Spacer()
+                Picker("Folder", selection: $folder) {
+                    Text("All folders").tag("")
+                    ForEach(model.folders, id: \.self) { name in Text(name).tag(name) }
+                }
+                .frame(maxWidth: 190)
+                .accessibilityLabel("Filter notes by folder")
+                if model.isSearchingNotes {
+                    ProgressView().controlSize(.small).accessibilityLabel("Searching notes")
+                }
+                Button("Refresh") { model.refreshLocalFiles() }
+            }
+            if model.noteResults.isEmpty && !model.isSearchingNotes {
+                Text(query.isEmpty ? "No notes yet. Use a shortcut or New Note to create one." : "No matching notes.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(model.noteResults, selection: $selectedURL) { result in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(result.name).font(.body.weight(.medium))
+                            HStack {
+                                Text(result.folder.isEmpty ? "QType" : result.folder)
+                                Spacer()
+                                Text(result.modified.formatted(date: .abbreviated, time: .shortened))
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let excerpt = result.excerpt {
+                                Text(excerpt)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { selectedURL = result.url; openNote(result.url) }
+                    .tag(result.url)
+                    .accessibilityLabel("Open \(result.name) in \(result.folder.isEmpty ? "QType" : result.folder)")
+                }
+            }
+            if let message = model.message {
+                Text(message).foregroundStyle(.red).font(.caption)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 440, minHeight: 360)
+        .onAppear {
+            model.searchNotes(query, folder: folder.isEmpty ? nil : folder)
+            searchFocused = true
+            keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.window?.title == "Open Note — \(AppIdentity.name)",
+                      event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return event }
+                switch event.keyCode {
+                case 125: moveSelection(1); return nil
+                case 126: moveSelection(-1); return nil
+                case 36: openSelectedNote(); return nil
+                case 53: event.window?.performClose(nil); return nil
+                default: return event
+                }
+            }
+        }
+        .onDisappear {
+            if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
+            keyboardMonitor = nil
+        }
+        .onChange(of: query) { model.searchNotes($0, folder: folder.isEmpty ? nil : folder) }
+        .onChange(of: folder) { model.searchNotes(query, folder: $0.isEmpty ? nil : $0) }
+        .onChange(of: model.noteResults) { results in
+            if !results.contains(where: { $0.url == selectedURL }) { selectedURL = results.first?.url }
+        }
+    }
+
+    private func openSelectedNote() {
+        if let url = selectedURL ?? model.noteResults.first?.url { openNote(url) }
+    }
+
+    private func moveSelection(_ direction: Int) {
+        guard !model.noteResults.isEmpty else { return }
+        let index = model.noteResults.firstIndex(where: { $0.url == selectedURL }) ?? 0
+        let next = min(max(index + direction, 0), model.noteResults.count - 1)
+        selectedURL = model.noteResults[next].url
     }
 }
 
@@ -134,6 +242,7 @@ struct NoteView: View {
     @ObservedObject var model: AppModel
     let onDelete: () -> Void
     let onTogglePin: () -> Void
+    let onOpenNote: () -> Void
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -153,21 +262,48 @@ struct NoteView: View {
                     Picker("Folder", selection: Binding(get: { note.folder }, set: { folder in
                         note.moveOrRename(to: note.title, folder: folder)
                     })) {
+                        Text("QType").tag("")
                         ForEach(model.folders, id: \.self) { folder in Text(folder).tag(folder) }
                     }
                     .labelsHidden()
                     .frame(width: 155)
                     .accessibilityLabel("Destination folder")
+                } else {
+                    Menu {
+                        Button("QType") { note.moveOrRename(to: note.title, folder: "") }
+                        ForEach(model.folders, id: \.self) { folder in
+                            Button(folder) { note.moveOrRename(to: note.title, folder: folder) }
+                        }
+                    } label: {
+                        Text(note.displayFolder).lineLimit(1).frame(maxWidth: 90)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("Current folder: \(note.displayFolder)")
+                    .accessibilityLabel("Current folder: \(note.displayFolder). Choose a folder")
                 }
-                Button(action: { note.isPreview.toggle() }) {
+                Button(action: { note.togglePreview() }) {
                     if note.isPinned { Image(systemName: note.isPreview ? "square.and.pencil" : "text.book.closed") }
                     else { Text(note.isPreview ? "Edit" : "Preview") }
                 }
                     .accessibilityLabel(note.isPreview ? "Edit Markdown source" : "Preview Markdown")
                 if note.isPinned {
                     Menu {
-                        ForEach(MarkdownInsert.allCases, id: \.rawValue) { feature in
-                            Button(feature.title) { note.requestMarkdownInsert(feature) }
+                        Button("Open Note…") { onOpenNote() }
+                        Button("New Note in General") { model.createNote() }
+                        Button("Reveal in Finder") { note.revealInFinder() }
+                        Divider()
+                        Button("Toggle Task  ⌘⇧L") { note.toggleTask() }
+                        Divider()
+                        Section("Basic") {
+                            ForEach(MarkdownInsert.allCases.filter(\.isBasic), id: \.rawValue) { feature in
+                                Button(feature.menuLabel) { note.requestMarkdownInsert(feature) }
+                            }
+                            Button("Image from File…") { note.chooseImageFile() }
+                        }
+                        Section("Extended") {
+                            ForEach(MarkdownInsert.allCases.filter { !$0.isBasic }, id: \.rawValue) { feature in
+                                Button(feature.menuLabel) { note.requestMarkdownInsert(feature) }
+                            }
                         }
                     } label: {
                         Image(systemName: "plus")
@@ -192,6 +328,14 @@ struct NoteView: View {
 
             Divider()
 
+            if note.isPreview && note.hasRemoteImages {
+                Text("Web images stay hidden in Preview. Select Edit to see their links.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+            }
+
             Group {
                 if note.isPreview {
                     MarkdownPreviewView(note: note)
@@ -204,10 +348,10 @@ struct NoteView: View {
             Divider()
 
             HStack {
-                if let error = note.error {
+                if let error = note.error ?? note.previewError {
                     Text(error).foregroundStyle(.red).lineLimit(1)
                 } else {
-                    Text(note.folder)
+                    Text(note.displayFolder)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -256,13 +400,22 @@ private struct EditorTextView: NSViewRepresentable {
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.string = note.text
+        let length = (editor.string as NSString).length
+        let start = min(note.editorSelection.location, length)
+        editor.setSelectedRange(NSRange(location: start, length: min(note.editorSelection.length, length - start)))
         editor.delegate = context.coordinator
         editor.onInsertMarkdown = { [weak note] feature in note?.requestMarkdownInsert(feature) }
+        editor.onToggleTask = { [weak note] in note?.toggleTask() }
         scroll.documentView = editor
         note.editor = editor
         DispatchQueue.main.async { [weak note, weak editor] in
             guard let note, let editor, note.editor === editor else { return }
+            editor.enclosingScrollView?.contentView.scroll(to: note.editorScrollOrigin)
             note.performPendingMarkdownInsert()
+            if note.focusEditorWhenAvailable {
+                editor.window?.makeFirstResponder(editor)
+                note.focusEditorWhenAvailable = false
+            }
         }
         return scroll
     }
@@ -286,8 +439,14 @@ private struct EditorTextView: NSViewRepresentable {
 
 final class MarkdownTextView: NSTextView {
     var onInsertMarkdown: ((MarkdownInsert) -> Void)?
+    var onToggleTask: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers?.lowercased() == "l",
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .shift] {
+            onToggleTask?()
+            return
+        }
         if let feature = MarkdownInsert.matching(event), let onInsertMarkdown {
             onInsertMarkdown(feature)
             return
@@ -295,33 +454,11 @@ final class MarkdownTextView: NSTextView {
         super.keyDown(with: event)
     }
 
-    private struct ListLine {
-        let indent: String
-        let marker: String
-        let content: String
-
-        var nextMarker: String {
-            guard let number = Int(marker.dropLast()), let last = marker.last else { return marker }
-            return "\(number + 1)\(last)"
-        }
-    }
-
-    private static let listPattern = try! NSRegularExpression(pattern: "^([ \\t]*)([-*+]|[0-9]+[.)]) (.*)$")
-
     private func currentLine() -> (NSRange, String) {
         let source = string as NSString
         let caret = min(selectedRange().location, source.length)
         let range = source.lineRange(for: NSRange(location: caret, length: 0))
         return (range, source.substring(with: range).trimmingCharacters(in: .newlines))
-    }
-
-    private func listLine(_ text: String) -> ListLine? {
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = Self.listPattern.firstMatch(in: text, range: range),
-              let indentRange = Range(match.range(at: 1), in: text),
-              let markerRange = Range(match.range(at: 2), in: text),
-              let contentRange = Range(match.range(at: 3), in: text) else { return nil }
-        return ListLine(indent: String(text[indentRange]), marker: String(text[markerRange]), content: String(text[contentRange]))
     }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
@@ -338,30 +475,33 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func insertNewline(_ sender: Any?) {
-        let (range, line) = currentLine()
-        guard selectedRange().length == 0, let item = listLine(line) else { super.insertNewline(sender); return }
-        if item.content.isEmpty {
-            super.insertText("", replacementRange: NSRange(location: range.location, length: (item.indent + item.marker + " ").utf16.count))
-        } else {
-            super.insertText("\n\(item.indent)\(item.nextMarker) ", replacementRange: selectedRange())
+        guard let edit = MarkdownListEditing.edit(.newline, source: string, selection: selectedRange()) else {
+            super.insertNewline(sender)
+            return
         }
+        super.insertText(edit.replacement, replacementRange: edit.range)
     }
 
     override func insertTab(_ sender: Any?) {
-        let (range, line) = currentLine()
-        guard let item = listLine(line) else { super.insertTab(sender); return }
-        let spaces = String(repeating: " ", count: item.marker.utf16.count + 1)
-        let selection = selectedRange()
-        super.insertText(spaces, replacementRange: NSRange(location: range.location, length: 0))
-        setSelectedRange(NSRange(location: selection.location + spaces.utf16.count, length: selection.length))
+        if let edit = MarkdownTableEditing.tab(source: string, selection: selectedRange()) {
+            if !edit.replacement.isEmpty { super.insertText(edit.replacement, replacementRange: edit.range) }
+            if let selection = edit.selection { setSelectedRange(selection) }
+            return
+        }
+        guard let edit = MarkdownListEditing.edit(.indent, source: string, selection: selectedRange()) else {
+            super.insertTab(sender)
+            return
+        }
+        super.insertText(edit.replacement, replacementRange: edit.range)
+        if let selection = edit.selection { setSelectedRange(selection) }
     }
 
     override func insertBacktab(_ sender: Any?) {
-        let (range, line) = currentLine()
-        guard let item = listLine(line), !item.indent.isEmpty else { super.insertBacktab(sender); return }
-        let count = min(item.indent.utf16.count, item.marker.utf16.count + 1)
-        let selection = selectedRange()
-        super.insertText("", replacementRange: NSRange(location: range.location, length: count))
-        setSelectedRange(NSRange(location: max(range.location, selection.location - count), length: selection.length))
+        guard let edit = MarkdownListEditing.edit(.outdent, source: string, selection: selectedRange()) else {
+            super.insertBacktab(sender)
+            return
+        }
+        super.insertText(edit.replacement, replacementRange: edit.range)
+        if let selection = edit.selection { setSelectedRange(selection) }
     }
 }

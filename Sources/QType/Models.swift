@@ -2,8 +2,8 @@ import AppKit
 import Carbon
 import Combine
 import Foundation
-import Darwin
 import ServiceManagement
+import UniformTypeIdentifiers
 
 struct ShortcutRule: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -29,19 +29,29 @@ final class AppModel: ObservableObject {
     @Published var rules: [ShortcutRule] = []
     @Published var statusByRule: [UUID: String] = [:]
     @Published var message: String?
-    @Published var showDockIcon = false
+    @Published var showDockIcon = AppIdentity.isTestBuild
     @Published var recordingRuleID: UUID?
     @Published var testingRuleID: UUID?
     @Published var testMessage: String?
+    @Published var noteResults: [NoteSearchResult] = []
+    @Published var recentNotes: [NoteSearchResult] = []
+    @Published var isSearchingNotes = false
 
     var openNote: ((NoteModel) -> Void)?
     var updateDockPolicy: (() -> Void)?
     var shortcuts: ShortcutManager?
-    private var refreshTimer: Timer?
+    private var noteSearchTask: Task<Void, Never>?
+    private var recentNotesTask: Task<Void, Never>?
+    private var currentSearchQuery = ""
+    private var currentSearchFolder: String?
+    private var folderWatcher: FolderWatcher?
     private var localMonitor: Any?
     private var settingsURL: URL {
+        if let override = ProcessInfo.processInfo.environment["QTYPE_TEST_SETTINGS_URL"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("QType", isDirectory: true).appendingPathComponent("settings.json")
+        return support.appendingPathComponent(AppIdentity.name, isDirectory: true).appendingPathComponent("settings.json")
     }
 
     init() {
@@ -52,9 +62,7 @@ final class AppModel: ObservableObject {
             showDockIcon = saved.showDockIcon
         }
         refreshFolders()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshFolders() }
-        }
+        watchFolders()
     }
 
     func persist() {
@@ -84,6 +92,7 @@ final class AppModel: ObservableObject {
             rootURL = root
             message = nil
             refreshFolders()
+            watchFolders()
             persist()
             shortcuts?.registerAll()
         } catch {
@@ -119,6 +128,60 @@ final class AppModel: ObservableObject {
             shortcuts?.registerAll()
         }
         if message?.hasPrefix("The QType folder is unavailable") == true { message = nil }
+    }
+
+    func searchNotes(_ query: String, folder: String? = nil) {
+        noteSearchTask?.cancel()
+        currentSearchQuery = query
+        currentSearchFolder = folder
+        noteResults = []
+        guard let root = rootURL else {
+            isSearchingNotes = false
+            return
+        }
+        isSearchingNotes = true
+        noteSearchTask = Task.detached(priority: .userInitiated) { [weak self] in
+            if !query.isEmpty { try? await Task.sleep(nanoseconds: 150_000_000) }
+            guard !Task.isCancelled else { return }
+            let results = NoteIndex.search(root: root, query: query, folder: folder)
+            guard !Task.isCancelled else { return }
+            await self?.applyNoteSearchResults(results, query: query, folder: folder)
+        }
+    }
+
+    func refreshRecentNotes() {
+        recentNotesTask?.cancel()
+        guard let root = rootURL else { recentNotes = []; return }
+        recentNotesTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let results = NoteIndex.search(root: root, query: "", limit: 7)
+            guard !Task.isCancelled else { return }
+            await self?.setRecentNotes(results, root: root)
+        }
+    }
+
+    private func setRecentNotes(_ results: [NoteSearchResult], root: URL) {
+        guard rootURL == root else { return }
+        recentNotes = results
+    }
+
+    private func applyNoteSearchResults(_ results: [NoteSearchResult], query: String, folder: String?) {
+        guard currentSearchQuery == query, currentSearchFolder == folder else { return }
+        noteResults = results
+        isSearchingNotes = false
+    }
+
+    func refreshLocalFiles() {
+        refreshFolders()
+        refreshRecentNotes()
+        searchNotes(currentSearchQuery, folder: currentSearchFolder)
+    }
+
+    private func watchFolders() {
+        folderWatcher = nil
+        guard let root = rootURL else { return }
+        folderWatcher = FolderWatcher(root: root) { [weak self] in
+            self?.refreshLocalFiles()
+        }
     }
 
     func addRule() {
@@ -212,37 +275,18 @@ final class AppModel: ObservableObject {
     }
 
     func createNote(in folder: String = "general") {
+        refreshFolders()
         guard let root = rootURL, folders.contains(folder) else {
             message = "The destination folder is unavailable. Choose an existing folder in Settings."
             return
         }
         let destination = root.appendingPathComponent(folder, isDirectory: true)
-        var highest = 0
-        let expression = try! NSRegularExpression(pattern: "^Note\\s*(\\d+)$")
-        if let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
-            for case let url as URL in enumerator where url.pathExtension.lowercased() == "md" {
-                let stem = url.deletingPathExtension().lastPathComponent
-                let range = NSRange(stem.startIndex..<stem.endIndex, in: stem)
-                if let match = expression.firstMatch(in: stem, range: range),
-                   let numberRange = Range(match.range(at: 1), in: stem),
-                   let number = Int(stem[numberRange]) {
-                    highest = max(highest, number)
-                }
-            }
-        }
-        for number in (highest + 1)...Int.max {
-            let title = "Note \(number)"
-            let url = destination.appendingPathComponent(title).appendingPathExtension("md")
-            let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-            if descriptor >= 0 {
-                Darwin.close(descriptor)
-                openNote?(NoteModel(fileURL: url, rootURL: root, folders: folders))
-                return
-            }
-            if errno != EEXIST {
-                message = "Could not create a note: \(String(cString: strerror(errno))). Check folder access."
-                return
-            }
+        do {
+            let url = try NoteFileOperations.createNextNote(root: root, destination: destination)
+            openNote?(try NoteModel(fileURL: url, rootURL: root, folders: folders))
+            refreshRecentNotes()
+        } catch {
+            message = "Could not create or open a note: \(error.localizedDescription). Check folder access."
         }
     }
 
@@ -274,24 +318,35 @@ final class NoteModel: ObservableObject, Identifiable {
     @Published var text: String
     @Published var saveState = "Saved"
     @Published var error: String?
+    @Published var previewError: String?
+    private(set) var saveFailureKind: NoteStorageError?
     @Published var availableFolders: [String]
     @Published var isPreview = false
     @Published var isPinned = false
     @Published var isActive = false
     let rootURL: URL
     private(set) var fileURL: URL
+    private let storage: NoteStorage
     weak var editor: NSTextView?
+    var onSaveFailure: (() -> Void)?
+    var onFileURLChange: ((URL) -> Void)?
+    var focusEditorWhenAvailable = false
+    var editorSelection = NSRange(location: 0, length: 0)
+    var editorScrollOrigin = NSPoint.zero
     private var pendingMarkdownInsert: MarkdownInsert?
+    private var pendingImagePath: String?
     private var pendingSave: DispatchWorkItem?
     private var isDeleted = false
 
-    init(fileURL: URL, rootURL: URL, folders: [String]) {
+    init(fileURL: URL, rootURL: URL, folders: [String]) throws {
+        let loaded = try NoteStorage(url: fileURL)
+        storage = loaded
         self.fileURL = fileURL
         self.rootURL = rootURL
         self.title = fileURL.deletingPathExtension().lastPathComponent
-        self.folder = String(fileURL.deletingLastPathComponent().path.dropFirst(rootURL.path.count + 1))
+        self.folder = Self.relativeFolder(for: fileURL, root: rootURL)
         self.availableFolders = folders
-        self.text = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        self.text = loaded.text
     }
 
     func changed(_ newText: String) {
@@ -303,31 +358,134 @@ final class NoteModel: ObservableObject, Identifiable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    func save() {
+    func togglePreview() {
+        if isPreview {
+            focusEditorWhenAvailable = true
+        } else if let editor {
+            editorSelection = editor.selectedRange()
+            editorScrollOrigin = editor.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        }
+        previewError = nil
+        isPreview.toggle()
+    }
+
+    var hasRemoteImages: Bool {
+        text.range(of: #"!\[[^\]]*\]\(https?://"#, options: .regularExpression) != nil
+    }
+
+    @discardableResult
+    func save() -> Bool {
         pendingSave?.cancel()
-        guard !isDeleted else { return }
+        guard !isDeleted else { return true }
         do {
-            try Data(text.utf8).write(to: fileURL, options: .atomic)
+            try storage.save(text)
             saveState = "Saved"
             error = nil
+            saveFailureKind = nil
+            return true
         } catch {
             saveState = "Save failed"
-            self.error = "Could not save this note: \(error.localizedDescription)"
+            self.error = error.localizedDescription
+            saveFailureKind = error as? NoteStorageError
+            onSaveFailure?()
+            return false
+        }
+    }
+
+    var saveFailureIsMissingFile: Bool {
+        if case .missing = saveFailureKind { return true }
+        return false
+    }
+
+    var canReloadFromDisk: Bool { !saveFailureIsMissingFile }
+    var hasUnsavedText: Bool { storage.hasLocalChanges(text) }
+
+    private static func relativeFolder(for url: URL, root: URL) -> String {
+        let canonicalRoot = NotePath.canonical(root).path
+        let rootPath = canonicalRoot + "/"
+        let folderPath = NotePath.canonical(url.deletingLastPathComponent()).path
+        if folderPath == canonicalRoot { return "" }
+        return folderPath.hasPrefix(rootPath) ? String(folderPath.dropFirst(rootPath.count)) : "general"
+    }
+
+    var displayFolder: String { folder.isEmpty ? rootURL.lastPathComponent : folder }
+
+    @discardableResult
+    func reloadFromDisk(discardUnsavedText: Bool = false) -> Bool {
+        guard canReloadFromDisk, !hasUnsavedText || discardUnsavedText else { return false }
+        do {
+            text = try storage.reloadFromDisk()
+            editor?.string = text
+            saveState = "Saved"
+            error = nil
+            saveFailureKind = nil
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func locateMovedFile(at selectedURL: URL) -> Bool {
+        let selectedURL = NotePath.canonical(selectedURL)
+        let rootPath = NotePath.canonical(rootURL).path + "/"
+        guard selectedURL.path.hasPrefix(rootPath),
+              selectedURL.pathExtension.lowercased() == "md" else {
+            error = "Choose a Markdown file inside the QType folder."
+            return false
+        }
+        do {
+            try storage.locate(selectedURL)
+            fileURL = selectedURL
+            title = selectedURL.deletingPathExtension().lastPathComponent
+            folder = Self.relativeFolder(for: selectedURL, root: rootURL)
+            onFileURLChange?(fileURL)
+            return save()
+        } catch {
+            self.error = error.localizedDescription
+            onSaveFailure?()
+            return false
+        }
+    }
+
+    @discardableResult
+    func saveSeparateCopy() -> Bool {
+        do {
+            guard let directory = NotePath.recoveryDirectory(root: rootURL,
+                                                            original: fileURL.deletingLastPathComponent()) else {
+                self.error = "The QType folder is unavailable. Restore it before saving a copy. Your edits remain open."
+                saveState = "Save failed"
+                return false
+            }
+            fileURL = try storage.saveSeparateCopy(text, in: directory)
+            title = fileURL.deletingPathExtension().lastPathComponent
+            folder = Self.relativeFolder(for: fileURL, root: rootURL)
+            onFileURLChange?(fileURL)
+            saveState = "Saved"
+            error = nil
+            saveFailureKind = nil
+            return true
+        } catch {
+            saveState = "Save failed"
+            self.error = "Could not save a copy: \(error.localizedDescription)"
+            return false
         }
     }
 
     func moveToTrash() -> Bool {
         pendingSave?.cancel()
         guard !isDeleted else { return true }
-        save()
-        guard saveState == "Saved" else { return false }
+        guard save() else { return false }
         do {
+            try storage.verifyCurrentFile()
             try FileManager.default.trashItem(at: fileURL, resultingItemURL: nil)
             isDeleted = true
             return true
         } catch {
             self.error = "Could not move this note to Trash: \(error.localizedDescription)"
             saveState = "Delete failed"
+            onSaveFailure?()
             return false
         }
     }
@@ -339,31 +497,41 @@ final class NoteModel: ObservableObject, Identifiable {
             error = "Use a name without slashes or colons."
             return
         }
-        guard availableFolders.contains(proposedFolder) else {
-            folder = String(fileURL.deletingLastPathComponent().path.dropFirst(rootURL.path.count + 1))
+        guard proposedFolder.isEmpty || availableFolders.contains(proposedFolder) else {
+            folder = Self.relativeFolder(for: fileURL, root: rootURL)
             error = "That folder is unavailable. Choose an existing folder."
             return
         }
-        save()
-        guard saveState == "Saved" else { return }
+        guard save() else { return }
         let target = rootURL.appendingPathComponent(proposedFolder, isDirectory: true).appendingPathComponent(clean).appendingPathExtension("md")
         guard target != fileURL else { title = clean; folder = proposedFolder; return }
         guard !FileManager.default.fileExists(atPath: target.path) else {
             title = fileURL.deletingPathExtension().lastPathComponent
-            folder = String(fileURL.deletingLastPathComponent().path.dropFirst(rootURL.path.count + 1))
+            folder = Self.relativeFolder(for: fileURL, root: rootURL)
             error = "A note with this name already exists there. Choose another name."
             return
         }
+        var didMove = false
         do {
-            try FileManager.default.moveItem(at: fileURL, to: target)
+            try NoteFileOperations.moveWithoutReplacing(from: fileURL, to: target)
+            didMove = true
             fileURL = target
             title = clean
             folder = proposedFolder
+            onFileURLChange?(fileURL)
+            try storage.moved(to: target)
             error = nil
         } catch {
-            title = fileURL.deletingPathExtension().lastPathComponent
-            folder = String(fileURL.deletingLastPathComponent().path.dropFirst(rootURL.path.count + 1))
-            self.error = "Could not move this note: \(error.localizedDescription)"
+            if !didMove {
+                title = fileURL.deletingPathExtension().lastPathComponent
+                folder = Self.relativeFolder(for: fileURL, root: rootURL)
+                self.error = "Could not move this note: \(error.localizedDescription)"
+            } else {
+                saveState = "Save failed"
+                self.error = "The note moved, but QType could not verify its contents: \(error.localizedDescription)"
+                saveFailureKind = error as? NoteStorageError
+                onSaveFailure?()
+            }
         }
     }
 
@@ -386,11 +554,117 @@ final class NoteModel: ObservableObject, Identifiable {
         editor.window?.makeFirstResponder(editor)
     }
 
+    func revealInFinder() {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            error = "Finder moved or deleted this note. Keep this window open to save your text."
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+    }
+
+    func chooseImageFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a local image"
+        panel.allowedContentTypes = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"]
+            .compactMap { UTType(filenameExtension: $0) }
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        let selected: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.insertChosenImage(url)
+        }
+        if let window = editor?.window { panel.beginSheetModal(for: window, completionHandler: selected) }
+        else { selected(panel.runModal()) }
+    }
+
+    private func insertChosenImage(_ selectedURL: URL) {
+        let directory = fileURL.deletingLastPathComponent()
+        var target = selectedURL
+        if selectedURL.deletingLastPathComponent() != directory {
+            var didCopy = false
+            let stem = selectedURL.deletingPathExtension().lastPathComponent
+            let ext = selectedURL.pathExtension
+            for number in 0...10_000 {
+                let name = number == 0 ? stem : "\(stem) \(number)"
+                let candidate = directory.appendingPathComponent(name).appendingPathExtension(ext)
+                do {
+                    try FileManager.default.copyItem(at: selectedURL, to: candidate)
+                    target = candidate
+                    didCopy = true
+                    break
+                } catch CocoaError.fileWriteFileExists {
+                    continue
+                } catch {
+                    self.error = "Could not copy the image beside this note: \(error.localizedDescription)"
+                    return
+                }
+            }
+            guard didCopy else {
+                error = "Could not choose a free image name beside this note."
+                return
+            }
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let path = target.lastPathComponent.addingPercentEncoding(withAllowedCharacters: allowed) ?? target.lastPathComponent
+        if isPreview {
+            pendingImagePath = path
+            isPreview = false
+        } else {
+            insertImage(path: path)
+        }
+    }
+
+    private func insertImage(path: String) {
+        guard let editor else { return }
+        let selection = editor.selectedRange()
+        let source = editor.string as NSString
+        let alt = selection.length == 0 ? "alt text" : source.substring(with: selection)
+        let markdown = "![\(alt)](\(path))"
+        editor.insertText(markdown, replacementRange: selection)
+        if selection.length == 0 {
+            editor.setSelectedRange(NSRange(location: selection.location + 2, length: alt.utf16.count))
+        }
+        editor.window?.makeFirstResponder(editor)
+    }
+
+    func toggleTask() {
+        guard let editor,
+              let edit = MarkdownListEditing.edit(.toggleTask, source: editor.string, selection: editor.selectedRange()) else { return }
+        editor.insertText(edit.replacement, replacementRange: edit.range)
+        if let selection = edit.selection { editor.setSelectedRange(selection) }
+        editor.window?.makeFirstResponder(editor)
+    }
+
     func insertMarkdown(_ feature: MarkdownInsert) {
         guard let editor else { return }
         let selection = editor.selectedRange()
         let source = editor.string as NSString
         let selectedText = source.substring(with: selection)
+        if feature == .link {
+            let label = selectedText.isEmpty ? "link text" : selectedText
+            let url = "https://example.com"
+            editor.insertText("[\(label)](\(url))", replacementRange: selection)
+            editor.setSelectedRange(NSRange(location: selection.location + label.utf16.count + 3,
+                                            length: url.utf16.count))
+            editor.window?.makeFirstResponder(editor)
+            return
+        }
+        if feature == .image {
+            insertImage(path: "image.png")
+            editor.setSelectedRange(NSRange(location: selection.location + (selectedText.isEmpty ? "alt text" : selectedText).utf16.count + 4,
+                                            length: "image.png".utf16.count))
+            return
+        }
+        if feature == .codeBlock {
+            let before = source.substring(to: selection.location)
+            let leading = before.isEmpty || before.hasSuffix("\n") ? "" : "\n"
+            let code = selectedText.isEmpty ? "code" : selectedText
+            editor.insertText("\(leading)```\n\(code)\n```\n", replacementRange: selection)
+            editor.setSelectedRange(NSRange(location: selection.location + leading.utf16.count + 3, length: 0))
+            editor.window?.makeFirstResponder(editor)
+            return
+        }
         let editableText = selectedText.isEmpty ? feature.placeholder : selectedText
         let marker = "{{text}}"
         var template = feature.template
@@ -423,8 +697,14 @@ final class NoteModel: ObservableObject, Identifiable {
     }
 
     func performPendingMarkdownInsert() {
-        guard let feature = pendingMarkdownInsert, !isPreview else { return }
-        pendingMarkdownInsert = nil
-        insertMarkdown(feature)
+        guard !isPreview else { return }
+        if let path = pendingImagePath {
+            pendingImagePath = nil
+            insertImage(path: path)
+        }
+        if let feature = pendingMarkdownInsert {
+            pendingMarkdownInsert = nil
+            insertMarkdown(feature)
+        }
     }
 }
